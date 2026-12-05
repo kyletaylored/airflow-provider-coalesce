@@ -28,7 +28,18 @@ from typing import TYPE_CHECKING, Any
 from airflow_provider_coalesce import __version__
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from airflow.providers.openlineage.extractors import OperatorLineage
+    from openlineage.client.event_v2 import OutputDataset, RunEvent
+    from openlineage.client.facet_v2 import parent_run
+
+    try:  # Airflow 3
+        from airflow.sdk import BaseOperator
+        from airflow.sdk.types import RuntimeTaskInstanceProtocol as TaskInstance
+    except ImportError:  # Airflow 2.x
+        from airflow.models.baseoperator import BaseOperator
+        from airflow.models.taskinstance import TaskInstance
 
     from airflow_provider_coalesce.hooks.coalesce import CoalesceHook
 
@@ -143,7 +154,7 @@ def read_run_graph(hook: CoalesceHook, environment_id: str | int, run_id: int | 
     return RunGraph(run_id=run_id, environment_id=environment_id, account=account, nodes=tuple(node_runs))
 
 
-def openlineage_active(operator: Any, dag_id: str, task_id: str) -> bool:
+def openlineage_active(operator: BaseOperator, dag_id: str, task_id: str) -> bool:
     """Whether the OpenLineage provider will extract this task's lineage, decided the way its listener does.
 
     False when the provider isn't installed or is disabled, the operator is in ``disabled_for_operators``,
@@ -176,7 +187,7 @@ def coalesce_lineage(
     environment_id: str | int,
     run_id: int | str | None,
     *,
-    task_instance: Any = None,
+    task_instance: TaskInstance | None = None,
     mode: str = "both",
     snowflake_account: str | None = None,
 ) -> OperatorLineage:
@@ -228,7 +239,7 @@ def task_lineage(graph: RunGraph, namespace: str) -> OperatorLineage:
     )
 
 
-def emit_node_lineage(graph: RunGraph, namespace: str, task_instance: Any) -> int:
+def emit_node_lineage(graph: RunGraph, namespace: str, task_instance: TaskInstance) -> int:
     """Emit a START and a COMPLETE (or FAIL) event for each node that ran; return how many nodes.
 
     Each node is its own job, ``<dag_id>.<task_id>.<LOCATION>.<NODE>``, with a ParentRunFacet pointing at
@@ -255,7 +266,7 @@ def emit_node_lineage(graph: RunGraph, namespace: str, task_instance: Any) -> in
     return emitted
 
 
-def node_events(node: NodeRun, namespace: str, parent: Any) -> list:
+def node_events(node: NodeRun, namespace: str, parent: parent_run.ParentRunFacet) -> list[RunEvent]:
     """The START and COMPLETE/FAIL ``RunEvent``s for one node, as a child of ``parent`` (a ParentRunFacet)."""
     from openlineage.client.event_v2 import InputDataset, Job, OutputDataset, Run, RunEvent, RunState
     from openlineage.client.facet_v2 import error_message_run, external_query_run, job_type_job, sql_job
@@ -302,7 +313,7 @@ def node_events(node: NodeRun, namespace: str, parent: Any) -> list:
     return [start, end]
 
 
-def _output(namespace: str, node: NodeRun) -> Any:
+def _output(namespace: str, node: NodeRun) -> OutputDataset:
     from openlineage.client.event_v2 import OutputDataset
     from openlineage.client.facet_v2 import output_statistics_output_dataset
 
@@ -314,7 +325,7 @@ def _output(namespace: str, node: NodeRun) -> Any:
     return OutputDataset(namespace=namespace, name=node.table, outputFacets=facets)
 
 
-def _parent_facet(task_instance: Any) -> Any:
+def _parent_facet(task_instance: TaskInstance) -> parent_run.ParentRunFacet:
     """A ParentRunFacet for the task's OpenLineage run, with the DAG run (or its own parent) as root."""
     from airflow.providers.openlineage.plugins.macros import (
         lineage_job_name,
@@ -328,8 +339,8 @@ def _parent_facet(task_instance: Any) -> Any:
     try:
         from airflow.providers.openlineage.plugins.macros import lineage_root_job_name, lineage_root_run_id
     except ImportError:  # older providers: no root
-        pass
-    else:
+        lineage_root_job_name = lineage_root_run_id = None
+    if lineage_root_job_name is not None and lineage_root_run_id is not None:
         try:
             from airflow.providers.openlineage.plugins.macros import lineage_root_job_namespace
 
@@ -347,7 +358,7 @@ def _parent_facet(task_instance: Any) -> Any:
     )
 
 
-def _emit(event: Any) -> None:
+def _emit(event: RunEvent) -> None:
     """Send an event through the OpenLineage provider's own client and transport."""
     try:
         from airflow.providers.openlineage.api import emit
@@ -377,7 +388,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _iso(value: Any) -> str | None:
+def _iso(value: str | int | float | None) -> str | None:
     """An event time from Coalesce's ISO string or epoch (seconds or milliseconds)."""
     if value is None or value == "":
         return None
@@ -387,7 +398,7 @@ def _iso(value: Any) -> str | None:
     return str(value)
 
 
-def _first(values: Any) -> Any:
+def _first(values: Iterable[str | None]) -> str | None:
     return next((v for v in values if v), None)
 
 

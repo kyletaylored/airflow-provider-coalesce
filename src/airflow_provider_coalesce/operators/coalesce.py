@@ -22,6 +22,14 @@ from airflow_provider_coalesce.triggers.coalesce import CoalesceRunTrigger
 if TYPE_CHECKING:
     from airflow.providers.openlineage.extractors import OperatorLineage
 
+    try:  # Airflow 3
+        from airflow.sdk import Connection, Context
+        from airflow.sdk.types import RuntimeTaskInstanceProtocol as TaskInstance
+    except ImportError:  # Airflow 2.x
+        from airflow.models.connection import Connection
+        from airflow.models.taskinstance import TaskInstance
+        from airflow.utils.context import Context
+
 
 class CoalesceRunOperator(BaseOperator):
     """Start a Coalesce run of a job, or of the nodes a selector picks, and wait for it to finish.
@@ -110,10 +118,10 @@ class CoalesceRunOperator(BaseOperator):
         return CoalesceHook(coalesce_conn_id=self.coalesce_conn_id)
 
     @cached_property
-    def _snowflake_conn(self) -> Any:
+    def _snowflake_conn(self) -> Connection | None:
         return CoalesceHook.get_connection(self.snowflake_conn_id) if self.snowflake_conn_id else None
 
-    def execute(self, context: Any) -> int:
+    def execute(self, context: Context) -> int:
         credentials = snowflake_user_credentials(self._snowflake_conn) if self._snowflake_conn else None
         self.run_id = self.hook.start_run(
             self.environment_id,
@@ -153,7 +161,7 @@ class CoalesceRunOperator(BaseOperator):
         self.log.info("Coalesce run %s completed: %s", self.run_id, status.get("runLink"))
         return self.run_id
 
-    def execute_complete(self, context: Any, event: dict[str, Any] | None = None) -> int:
+    def execute_complete(self, context: Context, event: dict[str, Any] | None = None) -> int:
         """Resume after ``CoalesceRunTrigger``: fail unless the run completed."""
         if not event:
             raise CoalesceRunError("CoalesceRunTrigger fired with no event")
@@ -171,7 +179,7 @@ class CoalesceRunOperator(BaseOperator):
     # count against the provider's ``[openlineage] execution_timeout``. If nothing was read (OpenLineage
     # looked inactive, or reading failed), they read it themselves. Lineage never fails the task.
 
-    def _read_lineage(self, context: Any) -> None:
+    def _read_lineage(self, context: Context) -> None:
         if not self.wait_for_completion or self.run_id is None:
             return
         ti = context.get("ti") if context else None
@@ -182,13 +190,13 @@ class CoalesceRunOperator(BaseOperator):
         except Exception:
             self.log.warning("Couldn't read the OpenLineage for Coalesce run %s", self.run_id, exc_info=True)
 
-    def get_openlineage_facets_on_complete(self, task_instance: Any) -> OperatorLineage:
+    def get_openlineage_facets_on_complete(self, task_instance: TaskInstance) -> OperatorLineage:
         return self._openlineage if self._openlineage is not None else self._lineage(task_instance)
 
-    def get_openlineage_facets_on_failure(self, task_instance: Any) -> OperatorLineage:
+    def get_openlineage_facets_on_failure(self, task_instance: TaskInstance) -> OperatorLineage:
         return self._openlineage if self._openlineage is not None else self._lineage(task_instance)
 
-    def _lineage(self, task_instance: Any) -> OperatorLineage:
+    def _lineage(self, task_instance: TaskInstance) -> OperatorLineage:
         return coalesce_lineage(
             self.hook,
             self.environment_id,

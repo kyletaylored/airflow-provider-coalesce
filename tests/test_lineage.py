@@ -223,9 +223,9 @@ def test_events_are_sent_through_the_providers_listener(monkeypatch):
     )
     try:
         from airflow.providers.openlineage.api import core
-    except ImportError:
-        pass
-    else:
+    except ImportError:  # providers before the public api module
+        core = None
+    if core is not None:
         monkeypatch.setattr(core, "get_openlineage_listener", listener_module.get_openlineage_listener)
         monkeypatch.setattr(core.conf, "is_disabled", lambda: False)
     from airflow.providers.openlineage import conf

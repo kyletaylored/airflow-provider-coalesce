@@ -12,13 +12,13 @@ permissions:
 
 jobs:
   build:
+    name: Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # setup-uv has published no major or minor tags since v8, only exact releases.
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv build
       - run: uvx twine check --strict dist/*
       - name: Check the release tag matches the built version
@@ -44,6 +44,7 @@ jobs:
           if-no-files-found: error
 
   pypi:
+    name: Publish to PyPI
     if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
@@ -60,6 +61,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@v1.14.3
 
   testpypi:
+    name: Publish to TestPyPI
     if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
