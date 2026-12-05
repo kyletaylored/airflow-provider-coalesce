@@ -15,7 +15,7 @@ except ImportError:  # pragma: no cover - Airflow 2.x
 from airflow.configuration import conf
 
 from airflow_provider_coalesce.hooks.coalesce import CoalesceHook, CoalesceRunError
-from airflow_provider_coalesce.lineage import MODES, coalesce_lineage
+from airflow_provider_coalesce.lineage import MODES, coalesce_lineage, openlineage_active
 from airflow_provider_coalesce.snowflake import snowflake_account, snowflake_user_credentials
 from airflow_provider_coalesce.triggers.coalesce import CoalesceRunTrigger
 
@@ -31,7 +31,8 @@ class CoalesceRunOperator(BaseOperator):
     ``runCounter``), which goes to XCom.
 
     Coalesce runs the SQL, so the OpenLineage provider has no statements to read tables from. This operator
-    asks Coalesce instead, after the run, and reports what it finds (``openlineage_mode``):
+    asks Coalesce instead, as soon as the run ends and before the task does, and reports what it finds
+    (``openlineage_mode``):
 
     - ``task``: the Airflow task's own inputs and outputs: every table the run built, and the tables those
       read that the run didn't build.
@@ -102,6 +103,7 @@ class CoalesceRunOperator(BaseOperator):
         self.run_timeout = run_timeout
         self.openlineage_mode = openlineage_mode
         self.run_id: int | None = None
+        self._openlineage: OperatorLineage | None = None
 
     @cached_property
     def hook(self) -> CoalesceHook:
@@ -140,9 +142,14 @@ class CoalesceRunOperator(BaseOperator):
                 ),
                 method_name="execute_complete",
             )
-        status = self.hook.wait_for_run(
-            self.run_id, poll_interval=self.poll_interval, timeout=self.run_timeout
-        )
+        try:
+            status = self.hook.wait_for_run(
+                self.run_id, poll_interval=self.poll_interval, timeout=self.run_timeout
+            )
+        except CoalesceRunError:
+            self._read_lineage(context)
+            raise
+        self._read_lineage(context)
         self.log.info("Coalesce run %s completed: %s", self.run_id, status.get("runLink"))
         return self.run_id
 
@@ -151,20 +158,35 @@ class CoalesceRunOperator(BaseOperator):
         if not event:
             raise CoalesceRunError("CoalesceRunTrigger fired with no event")
         self.run_id = event["run_id"]
+        self._read_lineage(context)
         if event["status"] != "completed":
             raise CoalesceRunError(event["message"])
         self.log.info("Coalesce run %s completed: %s", self.run_id, event.get("run_link"))
         return self.run_id
 
     # --- OpenLineage ------------------------------------------------------------------------------------
-    # The OpenLineage provider calls these after the task ends. Lineage never fails the task: the
-    # provider catches errors here and logs them.
+    # The lineage is read when the run ends, inside the task (``_read_lineage``), and the child jobs are
+    # emitted then. The OpenLineage provider calls the two methods below after the task ends; they return
+    # what was read, so the task's COMPLETE goes out without waiting on Coalesce's API and the work doesn't
+    # count against the provider's ``[openlineage] execution_timeout``. If nothing was read (OpenLineage
+    # looked inactive, or reading failed), they read it themselves. Lineage never fails the task.
+
+    def _read_lineage(self, context: Any) -> None:
+        if not self.wait_for_completion or self.run_id is None:
+            return
+        ti = context.get("ti") if context else None
+        if ti is None or not openlineage_active(self, ti.dag_id, ti.task_id):
+            return
+        try:
+            self._openlineage = self._lineage(ti)
+        except Exception:
+            self.log.warning("Couldn't read the OpenLineage for Coalesce run %s", self.run_id, exc_info=True)
 
     def get_openlineage_facets_on_complete(self, task_instance: Any) -> OperatorLineage:
-        return self._lineage(task_instance)
+        return self._openlineage if self._openlineage is not None else self._lineage(task_instance)
 
     def get_openlineage_facets_on_failure(self, task_instance: Any) -> OperatorLineage:
-        return self._lineage(task_instance)
+        return self._openlineage if self._openlineage is not None else self._lineage(task_instance)
 
     def _lineage(self, task_instance: Any) -> OperatorLineage:
         return coalesce_lineage(

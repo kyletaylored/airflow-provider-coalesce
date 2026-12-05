@@ -119,7 +119,7 @@ The task fails when the run ends `failed` or `canceled`, or is still going after
 
 ## OpenLineage
 
-With the OpenLineage provider installed and configured, the operator reports lineage after the run, on success and on failure. It reads three things from Coalesce's API, a few calls per run:
+With the OpenLineage provider installed and configured, the operator reports lineage for the run, on success and on failure. It reads the lineage as soon as the run ends, inside the task, and sends the child jobs then; the OpenLineage provider's listener, which sends the task's own COMPLETE after the task ends, only formats what was read. So the COMPLETE goes out without waiting on Coalesce, and the reading doesn't count against `[openlineage] execution_timeout`. If OpenLineage is off for the task (disabled, `disabled_for_operators`, selective enable or an emission policy), the task makes no lineage calls. It reads three things from Coalesce's API, a few calls per run:
 
 1. `GET /api/v1/runs/{runID}/results`: every node in the run, with its `runState` and the queries it ran (`sql`, `queryID`, `rowsInserted`).
 2. `GET /api/v1/environments/{envID}/nodes?detail=true`, all pages: each node's database, schema and table, and its dependencies by storage location and node name.
@@ -156,7 +156,7 @@ Event times come from Coalesce's query timestamps when the results have them, el
 
 ### Dataset naming
 
-Datasets are named the way the Snowflake provider names them, so they join the tables its operators, Snowflake's own lineage and backends such as Datadog already know:
+Datasets are named the way the Snowflake provider names them, so they join the tables its operators, Snowflake's own lineage and other lineage backends already know:
 
 - **Namespace:** `snowflake://<orgname>-<accountname>`, lowercase, e.g. `snowflake://myorg-myaccount`. The account comes from the run (`userCredentials.snowflakeAccount`), else the Snowflake connection's `account` extra. With the Snowflake provider installed, it's normalized with the provider's `fix_account_name`, as its operators do.
 - **Name:** `DATABASE.SCHEMA.TABLE` exactly as Coalesce quotes it in its SQL, e.g. `CONTOSO_DW.STAGING.STG_ORDERS`. It isn't upper-cased, so a quoted mixed-case table keeps its case, as in Snowflake. A Source node's table is its `table`; any other node's table is named after the node.
@@ -213,7 +213,13 @@ hook.list_nodes("2")  # every node in the environment, all pages
 
 ## Status and limits
 
-Version 0.1, alpha. This package grew out of a working demo whose API calls (starting a job by ID with key-pair credentials, polling its status, reading its results, nodes and account) were checked against Coalesce's live API, and whose task-level lineage was checked in Datadog. The selectors, run parameters and basic-auth fields follow Coalesce's API reference but haven't been run against it yet. The child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4 with a console transport, not yet in a lineage backend.
+Version 0.1, alpha. This package grew out of a working demo whose API calls (starting a job by ID with key-pair credentials, polling its status, reading its results, nodes and account) were checked against Coalesce's live API, and whose task-level lineage was checked in a lineage backend. The selectors, run parameters and basic-auth fields follow Coalesce's API reference but haven't been run against it yet. The child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4 with a file transport, deferred and not, and in a lineage backend, where they nest under the task.
+
+### A task that ends with its DAG run
+
+When a task is the last to finish in its DAG run, the scheduler can close the DAG run, and the OpenLineage listener send the DAG run's COMPLETE, before the listener sends the task's own COMPLETE. A lineage backend that treats the DAG run's COMPLETE as final may then show the task as still running, with no duration and no inputs or outputs, though the task's COMPLETE carries them. At least one backend has been seen doing this (Datadog Data Jobs Monitoring, December 2026), with stock Airflow operators as well as this one. The events are valid OpenLineage either way.
+
+The operator narrows the window by reading the lineage before the task ends (see [OpenLineage](#openlineage)), but can't close it. If your backend shows this, make sure the DAG run doesn't end at the same moment as the Coalesce task, for example with a downstream task after it. That moves the race to whichever task then finishes last.
 
 Not in 0.1:
 
