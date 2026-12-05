@@ -30,7 +30,8 @@ jobs:
           - { airflow: "3.1.8", python: "3.12" }
           - { airflow: "3.2.2", python: "3.12" }
           - { airflow: "3.3.2", python: "3.12" }
-          - { airflow: "3.4.0", python: "3.10" }
+          # Airflow 3.4 needs Python 3.11+.
+          - { airflow: "3.4.0", python: "3.11" }
           - { airflow: "3.4.0", python: "3.13" }
     env:
       AIRFLOW_HOME: ${{ github.workspace }}/.airflow
