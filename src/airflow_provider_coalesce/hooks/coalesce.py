@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -15,6 +15,12 @@ except ImportError:  # pragma: no cover - Airflow 2.x and 3.0
     from airflow.hooks.base import BaseHook
 
 from airflow.exceptions import AirflowException
+
+if TYPE_CHECKING:
+    try:  # Airflow 3
+        from airflow.sdk import Connection
+    except ImportError:  # Airflow 2.x
+        from airflow.models.connection import Connection
 
 DEFAULT_BASE_URL = "https://app.coalescesoftware.io"
 
@@ -99,7 +105,7 @@ class CoalesceHook(BaseHook):
 
     # --- Connection -------------------------------------------------------------------------------------
 
-    def _credentials_from(self, conn: Any) -> tuple[str, str]:
+    def _credentials_from(self, conn: Connection | None) -> tuple[str, str]:
         base_url = self._base_url_override or (conn.host if conn else None) or DEFAULT_BASE_URL
         token = self._token_override or (conn.password if conn else None)
         if not token:
@@ -288,10 +294,10 @@ class CoalesceHook(BaseHook):
 
 def normalize_base_url(url: str) -> str:
     """``app.coalescesoftware.io`` or ``https://app.coalescesoftware.io/`` → ``https://app.coalescesoftware.io``."""
-    url = url.strip()
-    if "://" not in url:
-        url = f"https://{url}"
-    return url.rstrip("/")
+    base_url = url.strip()
+    if "://" not in base_url:
+        base_url = f"https://{base_url}"
+    return base_url.rstrip("/")
 
 
 def _backoff(attempt: int) -> float:
@@ -303,10 +309,12 @@ def _parse(response: httpx.Response, method: str, path: str) -> Any:
     if response.status_code >= 400:
         error_string, error_detail = None, None
         try:
-            error = response.json().get("error") or {}
+            body = response.json()
+        except ValueError:
+            body = None
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
             error_string, error_detail = error.get("errorString"), error.get("errorDetail")
-        except (ValueError, AttributeError):
-            pass
         if not error_string and not error_detail:
             error_detail = response.text[:500] or None
         raise CoalesceApiError(response.status_code, method, path, error_string, error_detail)

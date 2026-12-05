@@ -8,7 +8,13 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    try:  # Airflow 3
+        from airflow.sdk import Connection
+    except ImportError:  # Airflow 2.x
+        from airflow.models.connection import Connection
 
 
 def _extra(extra: dict[str, Any], key: str) -> Any:
@@ -29,7 +35,7 @@ def private_key_pem(extra: dict[str, Any]) -> str | None:
     return None
 
 
-def snowflake_user_credentials(conn: Any) -> dict[str, Any]:
+def snowflake_user_credentials(conn: Connection) -> dict[str, Any]:
     """``userCredentials`` for ``startRun`` from an Airflow Snowflake connection.
 
     With a private key (``private_key_content``, as PEM or base64 of the PEM the way the Snowflake provider
@@ -55,6 +61,6 @@ def snowflake_user_credentials(conn: Any) -> dict[str, Any]:
     return credentials
 
 
-def snowflake_account(conn: Any) -> str | None:
+def snowflake_account(conn: Connection) -> str | None:
     """The connection's Snowflake account identifier (``account`` extra), if any."""
     return _extra(conn.extra_dejson or {}, "account")
