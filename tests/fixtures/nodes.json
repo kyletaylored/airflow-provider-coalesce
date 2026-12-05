@@ -1,0 +1,113 @@
+[
+  {
+    "id": "src-customers",
+    "name": "CUSTOMERS",
+    "locationName": "RAW",
+    "database": "CONTOSO_DW",
+    "schema": "RAW",
+    "nodeType": "Source",
+    "description": "",
+    "metadata": {
+      "columns": [],
+      "sourceMapping": [
+        {
+          "name": "CUSTOMERS",
+          "dependencies": []
+        }
+      ]
+    },
+    "table": "CUSTOMERS"
+  },
+  {
+    "id": "src-orders",
+    "name": "ORDERS",
+    "locationName": "RAW",
+    "database": "CONTOSO_DW",
+    "schema": "RAW",
+    "nodeType": "Source",
+    "description": "",
+    "metadata": {
+      "columns": [],
+      "sourceMapping": [
+        {
+          "name": "ORDERS",
+          "dependencies": []
+        }
+      ]
+    },
+    "table": "ORDERS"
+  },
+  {
+    "id": "stg-customers",
+    "name": "STG_CUSTOMERS",
+    "locationName": "STAGING",
+    "database": "CONTOSO_DW",
+    "schema": "STAGING",
+    "nodeType": "Stage",
+    "description": "",
+    "metadata": {
+      "columns": [],
+      "sourceMapping": [
+        {
+          "name": "STG_CUSTOMERS",
+          "dependencies": [
+            {
+              "locationName": "RAW",
+              "nodeName": "CUSTOMERS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "stg-orders",
+    "name": "STG_ORDERS",
+    "locationName": "STAGING",
+    "database": "CONTOSO_DW",
+    "schema": "STAGING",
+    "nodeType": "Stage",
+    "description": "",
+    "metadata": {
+      "columns": [],
+      "sourceMapping": [
+        {
+          "name": "STG_ORDERS",
+          "dependencies": [
+            {
+              "locationName": "RAW",
+              "nodeName": "ORDERS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "mart-customer-orders",
+    "name": "CUSTOMER_ORDERS",
+    "locationName": "MART",
+    "database": "CONTOSO_DW",
+    "schema": "MART",
+    "nodeType": "Stage",
+    "description": "",
+    "metadata": {
+      "columns": [],
+      "sourceMapping": [
+        {
+          "name": "CUSTOMER_ORDERS",
+          "dependencies": [
+            {
+              "locationName": "STAGING",
+              "nodeName": "STG_CUSTOMERS"
+            },
+            {
+              "locationName": "STAGING",
+              "nodeName": "STG_ORDERS"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

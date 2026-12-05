@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff check .
+      - run: uvx ruff format --check .
+
+  test:
+    name: Airflow ${{ matrix.airflow }} / Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { airflow: "2.11.2", python: "3.10" }
+          - { airflow: "2.11.2", python: "3.12" }
+          - { airflow: "3.0.6", python: "3.12" }
+          - { airflow: "3.1.8", python: "3.12" }
+          - { airflow: "3.2.2", python: "3.12" }
+          - { airflow: "3.3.2", python: "3.12" }
+          - { airflow: "3.4.0", python: "3.10" }
+          - { airflow: "3.4.0", python: "3.13" }
+    env:
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow
+      CONSTRAINTS: https://raw.githubusercontent.com/apache/airflow/constraints-${{ matrix.airflow }}/constraints-${{ matrix.python }}.txt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v6
+      # Airflow's own constraints pin the OpenLineage provider and openlineage-python of that release.
+      - name: Install Airflow ${{ matrix.airflow }} and the provider
+        run: |
+          uv pip install --system -c "$CONSTRAINTS" \
+            "apache-airflow==${{ matrix.airflow }}" apache-airflow-providers-openlineage \
+            -e . pytest jsonschema
+      - run: pip list | grep -iE "^(apache-airflow|openlineage|httpx)"
+      - run: python -m pytest
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build
+      - run: uvx twine check --strict dist/*

@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "airflow-provider-coalesce"
+dynamic = ["version"]
+description = "Community Apache Airflow provider for Coalesce: start Coalesce jobs and report the Snowflake tables they build to OpenLineage."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Kyle Taylor" }]
+keywords = ["airflow", "apache-airflow", "provider", "coalesce", "snowflake", "openlineage", "lineage"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Plugins",
+    "Framework :: Apache Airflow",
+    "Framework :: Apache Airflow :: Provider",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Monitoring",
+]
+dependencies = [
+    "apache-airflow>=2.11.0",
+    "httpx>=0.25",
+    "asgiref>=3.5",
+]
+
+[project.optional-dependencies]
+openlineage = ["apache-airflow-providers-openlineage>=2.6.0"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "jsonschema>=4",
+]
+
+[project.urls]
+Homepage = "https://github.com/kyletaylored/airflow-provider-coalesce"
+Issues = "https://github.com/kyletaylored/airflow-provider-coalesce/issues"
+Changelog = "https://github.com/kyletaylored/airflow-provider-coalesce/blob/main/CHANGELOG.md"
+
+[project.entry-points.apache_airflow_provider]
+provider_info = "airflow_provider_coalesce:get_provider_info"
+
+[tool.hatch.version]
+path = "src/airflow_provider_coalesce/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/airflow_provider_coalesce"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+# ruff format sets line length; long strings and docstrings are fine.
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["airflow_provider_coalesce"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

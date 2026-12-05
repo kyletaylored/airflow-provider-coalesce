@@ -1,0 +1,40 @@
+{
+  "data": [
+    {
+      "nodeID": "src-customers",
+      "runState": "complete",
+      "queryResults": [
+        {"name": "Validating Source Exists", "sql": "SELECT 1 FROM \"CONTOSO_DW\".\"RAW\".\"CUSTOMERS\" LIMIT 0", "queryID": "01b9-0000-src-c"}
+      ]
+    },
+    {
+      "nodeID": "src-orders",
+      "runState": "complete",
+      "queryResults": [
+        {"name": "Validating Source Exists", "sql": "SELECT 1 FROM \"CONTOSO_DW\".\"RAW\".\"ORDERS\" LIMIT 0", "queryID": "01b9-0000-src-o"}
+      ]
+    },
+    {
+      "nodeID": "stg-customers",
+      "runState": "complete",
+      "queryResults": [
+        {"name": "Truncate Stage Table", "sql": "TRUNCATE IF EXISTS \"CONTOSO_DW\".\"STAGING\".\"STG_CUSTOMERS\"", "queryID": "01b9-0001-trunc"},
+        {"name": "Insert Data", "sql": "INSERT INTO \"CONTOSO_DW\".\"STAGING\".\"STG_CUSTOMERS\" SELECT * FROM \"CONTOSO_DW\".\"RAW\".\"CUSTOMERS\"", "queryID": "01b9-0001-insert", "rowsInserted": 10000}
+      ]
+    },
+    {
+      "nodeID": "stg-orders",
+      "runState": "complete",
+      "queryResults": [
+        {"name": "Insert Data", "sql": "INSERT INTO \"CONTOSO_DW\".\"STAGING\".\"STG_ORDERS\" SELECT * FROM \"CONTOSO_DW\".\"RAW\".\"ORDERS\"", "queryID": "01b9-0002-insert", "rowsInserted": 99}
+      ]
+    },
+    {
+      "nodeID": "mart-customer-orders",
+      "runState": "complete",
+      "queryResults": [
+        {"name": "Insert Data", "sql": "INSERT INTO \"CONTOSO_DW\".\"MART\".\"CUSTOMER_ORDERS\" SELECT * FROM \"CONTOSO_DW\".\"STAGING\".\"STG_CUSTOMERS\" JOIN \"CONTOSO_DW\".\"STAGING\".\"STG_ORDERS\" ON \"STG_CUSTOMERS\".\"C_CUSTKEY\" = \"STG_ORDERS\".\"O_CUSTKEY\"", "queryID": "01b9-0003-insert", "rowsInserted": 99}
+      ]
+    }
+  ]
+}

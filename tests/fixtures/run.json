@@ -1,0 +1,13 @@
+{
+  "id": 7,
+  "runStatus": "completed",
+  "runType": "deploy",
+  "runDetails": {"environmentID": "2", "jobID": "1", "parallelism": 16},
+  "userCredentials": {
+    "snowflakeAccount": "MYORG-MYACCOUNT",
+    "snowflakeUsername": "COALESCE_SVC",
+    "snowflakeRole": "COALESCE_ROLE",
+    "snowflakeWarehouse": "COALESCE_WH",
+    "snowflakeAuthType": "KeyPair"
+  }
+}
