@@ -233,3 +233,169 @@ def test_events_are_sent_through_the_providers_listener(monkeypatch):
     monkeypatch.setattr(conf, "is_disabled", lambda: False)
     lineage._emit("event")
     assert sent == ["event"]
+
+
+# --- When the operator reads its lineage ---------------------------------------------------------------
+
+
+class _TI:
+    """The parts of ``context["ti"]`` the operator reads; the OpenLineage macros are faked by ``emitted``."""
+
+    dag_id = "contoso_coalesce"
+    task_id = "run_coalesce_customer_orders"
+
+
+def _lineage_calls(fake):
+    return [r for r in fake.requests if r.url.path.startswith("/api/v1/")]
+
+
+@pytest.fixture
+def make_operator(make_hook, coalesce_conn, snowflake_conn, monkeypatch):
+    """A CoalesceRunOperator on the fake API, with OpenLineage active unless a test says otherwise."""
+    from airflow_provider_coalesce.hooks.coalesce import CoalesceHook
+    from airflow_provider_coalesce.operators import coalesce as operator_module
+    from airflow_provider_coalesce.operators.coalesce import CoalesceRunOperator
+
+    monkeypatch.setattr(CoalesceRunOperator, "hook", make_hook())
+    conns = {"coalesce_default": coalesce_conn, "contoso_snowflake": snowflake_conn}
+    monkeypatch.setattr(CoalesceHook, "get_connection", classmethod(lambda cls, conn_id: conns[conn_id]))
+    monkeypatch.setattr(operator_module, "openlineage_active", lambda operator, dag_id, task_id: True)
+
+    def make(**kwargs):
+        kwargs = {"task_id": _TI.task_id, "environment_id": "2", "job_id": "1", "poll_interval": 0, **kwargs}
+        return CoalesceRunOperator(snowflake_conn_id="contoso_snowflake", **kwargs)
+
+    return make
+
+
+def _assert_task_lineage(result):
+    assert [d.name for d in result.inputs] == ["CONTOSO_DW.RAW.CUSTOMERS", "CONTOSO_DW.RAW.ORDERS"]
+    assert {d.name for d in result.outputs} == {
+        "CONTOSO_DW.STAGING.STG_CUSTOMERS",
+        "CONTOSO_DW.STAGING.STG_ORDERS",
+        "CONTOSO_DW.MART.CUSTOMER_ORDERS",
+    }
+    assert {d.namespace for d in result.inputs + result.outputs} == {NAMESPACE}
+
+
+def test_the_lineage_is_read_when_the_run_ends_so_the_listener_has_no_api_calls_to_make(
+    make_operator, fake, emitted
+):
+    """The task's COMPLETE shouldn't wait on Coalesce's API, or it can land after its DAG run's."""
+    operator = make_operator()
+    operator.execute({"ti": _TI()})
+    assert _lineage_calls(fake)
+    assert len(emitted) == 6  # the child jobs went out with the task, before its COMPLETE
+    before = len(fake.requests)
+    _assert_task_lineage(operator.get_openlineage_facets_on_complete("ti"))
+    assert len(fake.requests) == before
+    assert len(emitted) == 6
+
+
+def test_a_deferred_task_reads_its_lineage_when_it_resumes(make_operator, fake, emitted):
+    """Airflow resumes a deferred task on a new operator; it reads the lineage in execute_complete."""
+    try:  # Airflow 3
+        from airflow.sdk.exceptions import TaskDeferred
+    except ImportError:  # Airflow 2.x
+        from airflow.exceptions import TaskDeferred
+
+    with pytest.raises(TaskDeferred) as deferred:
+        make_operator(deferrable=True).execute({"ti": _TI()})
+    assert not _lineage_calls(fake)
+    resumed = make_operator(deferrable=True)
+    event = {"status": "completed", "run_id": deferred.value.trigger.run_id, "run_link": "L", "message": "m"}
+    resumed.execute_complete({"ti": _TI()}, event)
+    assert len(emitted) == 6
+    before = len(fake.requests)
+    _assert_task_lineage(resumed.get_openlineage_facets_on_complete("ti"))
+    assert len(fake.requests) == before
+
+
+def test_a_failed_run_reads_its_lineage_before_failing_the_task(make_operator, fake, emitted):
+    import httpx
+
+    from airflow_provider_coalesce.hooks.coalesce import CoalesceRunError
+
+    fake.queue(
+        "GET", "/scheduler/runStatus", httpx.Response(200, json={"runStatus": "failed", "runLink": "L"})
+    )
+    operator = make_operator()
+    with pytest.raises(CoalesceRunError):
+        operator.execute({"ti": _TI()})
+    assert _lineage_calls(fake)
+    before = len(fake.requests)
+    operator.get_openlineage_facets_on_failure("ti")
+    assert len(fake.requests) == before
+
+
+def test_a_resumed_task_whose_run_failed_reads_its_lineage_too(make_operator, fake, emitted):
+    from airflow_provider_coalesce.hooks.coalesce import CoalesceRunError
+
+    operator = make_operator(deferrable=True)
+    with pytest.raises(CoalesceRunError):
+        operator.execute_complete({"ti": _TI()}, {"status": "failed", "run_id": 7, "message": "run 7 failed"})
+    assert _lineage_calls(fake)
+
+
+def test_without_openlineage_the_task_makes_no_lineage_calls(make_operator, fake, emitted, monkeypatch):
+    """If the listener won't report the task, the run's lineage isn't read; the hooks still work if called."""
+    from airflow_provider_coalesce.operators import coalesce as operator_module
+
+    monkeypatch.setattr(operator_module, "openlineage_active", lambda operator, dag_id, task_id: False)
+    operator = make_operator()
+    operator.execute({"ti": _TI()})
+    assert not _lineage_calls(fake)
+    assert not emitted
+    _assert_task_lineage(operator.get_openlineage_facets_on_complete("ti"))
+    assert len(emitted) == 6
+
+
+def test_reading_the_lineage_never_fails_the_task(make_operator, fake, emitted, monkeypatch):
+    operator = make_operator()
+
+    def broken(task_instance):
+        raise RuntimeError("Coalesce is down")
+
+    monkeypatch.setattr(operator, "_lineage", broken)
+    assert operator.execute({"ti": _TI()}) == 7
+    assert operator._openlineage is None
+
+
+# --- openlineage_active --------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def ol_conf(monkeypatch):
+    from airflow.providers.openlineage import conf
+
+    monkeypatch.setattr(conf, "is_disabled", lambda: False)
+    return conf
+
+
+def _operator():
+    from airflow_provider_coalesce.operators.coalesce import CoalesceRunOperator
+
+    return CoalesceRunOperator(task_id="run_coalesce", environment_id="2", job_id="1")
+
+
+def test_openlineage_is_active_when_the_provider_is_configured(ol_conf):
+    assert lineage.openlineage_active(_operator(), "contoso_coalesce", "run_coalesce") is True
+
+
+def test_openlineage_is_inactive_when_the_provider_is_disabled(ol_conf, monkeypatch):
+    monkeypatch.setattr(ol_conf, "is_disabled", lambda: True)
+    assert lineage.openlineage_active(_operator(), "contoso_coalesce", "run_coalesce") is False
+
+
+def test_openlineage_is_inactive_for_a_disabled_operator(ol_conf, monkeypatch):
+    path = "airflow_provider_coalesce.operators.coalesce.CoalesceRunOperator"
+    monkeypatch.setattr(ol_conf, "disabled_operators", lambda: {path})
+    assert lineage.openlineage_active(_operator(), "contoso_coalesce", "run_coalesce") is False
+
+
+def test_openlineage_active_says_false_when_it_cant_tell(ol_conf, monkeypatch):
+    def broken():
+        raise RuntimeError("bad config")
+
+    monkeypatch.setattr(ol_conf, "is_disabled", broken)
+    assert lineage.openlineage_active(_operator(), "contoso_coalesce", "run_coalesce") is False

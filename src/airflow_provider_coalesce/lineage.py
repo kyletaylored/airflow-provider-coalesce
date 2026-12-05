@@ -143,6 +143,34 @@ def read_run_graph(hook: CoalesceHook, environment_id: str | int, run_id: int | 
     return RunGraph(run_id=run_id, environment_id=environment_id, account=account, nodes=tuple(node_runs))
 
 
+def openlineage_active(operator: Any, dag_id: str, task_id: str) -> bool:
+    """Whether the OpenLineage provider will extract this task's lineage, decided the way its listener does.
+
+    False when the provider isn't installed or is disabled, the operator is in ``disabled_for_operators``,
+    selective enable leaves the task out, or (on providers with emission policies) the policy skips the
+    task or its operator metadata. Never raises: if it can't tell, it says False.
+    """
+    try:
+        from airflow.providers.openlineage import conf
+
+        if conf.is_disabled():
+            return False
+        try:
+            from airflow.providers.openlineage.utils.emission_policy import resolve_task_emission_policy
+        except ImportError:  # providers before emission policies
+            from airflow.providers.openlineage.utils.utils import (
+                is_operator_disabled,
+                is_selective_lineage_enabled,
+            )
+
+            return not is_operator_disabled(operator) and is_selective_lineage_enabled(operator)
+        controls = resolve_task_emission_policy(operator=operator, dag_id=dag_id, task_id=task_id)
+        return bool(controls.emit and controls.extract_operator_metadata)
+    except Exception:
+        log.debug("Couldn't tell whether OpenLineage is active", exc_info=True)
+        return False
+
+
 def coalesce_lineage(
     hook: CoalesceHook,
     environment_id: str | int,
