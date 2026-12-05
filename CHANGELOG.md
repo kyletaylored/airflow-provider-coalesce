@@ -10,3 +10,4 @@ First release.
 - `coalesce_lineage(hook, environment_id, run_id, ...)` for operators that already start Coalesce runs.
 - The operator reads the run's lineage and sends the child jobs as soon as the run ends, in `execute` (or `execute_complete` when deferred), so the OpenLineage listener only formats the task's COMPLETE: it goes out sooner, and the reading doesn't count against `[openlineage] execution_timeout`. With OpenLineage off for the task, it makes no lineage calls.
 - A README note on lineage backends that show a task as still running when its COMPLETE arrives after its DAG run's, with a workaround.
+- Released to PyPI from a GitHub release through Trusted Publishing, with a manual run that publishes to TestPyPI.

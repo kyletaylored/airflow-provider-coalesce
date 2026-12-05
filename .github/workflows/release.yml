@@ -1,0 +1,80 @@
+name: Release
+
+# A published GitHub release goes to PyPI; a manual run goes to TestPyPI only.
+# Both publish with Trusted Publishing, so there is no API token to store.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # setup-uv has published no major or minor tags since v8, only exact releases.
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - name: Check the release tag matches the built version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tag $TAG isn't in the form vX.Y.Z"
+            exit 1
+          fi
+          wheel=$(basename dist/*.whl)
+          version=$(echo "$wheel" | cut -d- -f2)
+          if [[ "$version" != "${TAG#v}" ]]; then
+            echo "::error::Release tag $TAG doesn't match __version__ $version ($wheel)"
+            exit 1
+          fi
+          echo "Publishing $version"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pypi:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/airflow-provider-coalesce
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+
+  testpypi:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/airflow-provider-coalesce
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          # TestPyPI never accepts the same version twice; let a rerun pass instead of failing.
+          skip-existing: true
