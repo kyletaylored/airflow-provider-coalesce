@@ -6,7 +6,7 @@ A community [Apache Airflow](https://airflow.apache.org) provider for [Coalesce]
 
 ## Why
 
-When an Airflow task starts a Coalesce job through Coalesce's API, Coalesce runs the SQL, not Airflow. The OpenLineage provider then sees a task that only made HTTP calls, so its events have no inputs or outputs, and lineage tools such as Datadog, Marquez or DataHub show the task with no tables around it. Nothing errors, so nothing looks broken.
+When an Airflow task starts a Coalesce job through Coalesce's API, Coalesce runs the SQL, not Airflow. The OpenLineage provider then sees a task that only made HTTP calls, so its events have no inputs or outputs, and lineage tools such as Marquez or DataHub show the task with no tables around it. Nothing errors, so nothing looks broken.
 
 This provider asks Coalesce, after the run, which tables the run read and built, and reports them in two ways:
 
@@ -30,10 +30,10 @@ Requires Python 3.10+ and Airflow 2.11 or 3.x. Install it everywhere your Airflo
 pip install "airflow-provider-coalesce[openlineage]"
 ```
 
-Until it's on PyPI, install it from GitHub:
+Or without lineage:
 
 ```bash
-pip install "airflow-provider-coalesce[openlineage] @ git+https://github.com/kyletaylored/airflow-provider-coalesce@main"
+pip install airflow-provider-coalesce
 ```
 
 Airflow finds the provider through its `apache_airflow_provider` entry point: it shows up in `airflow providers list`, and the `coalesce` connection type shows up in the connection form.
@@ -213,13 +213,17 @@ hook.list_nodes("2")  # every node in the environment, all pages
 
 ## Status and limits
 
-Version 0.1, alpha. This package grew out of a working demo whose API calls (starting a job by ID with key-pair credentials, polling its status, reading its results, nodes and account) were checked against Coalesce's live API, and whose task-level lineage was checked in a lineage backend. The selectors, run parameters and basic-auth fields follow Coalesce's API reference but haven't been run against it yet. The child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4 with a file transport, deferred and not, and in a lineage backend, where they nest under the task.
+Version 0.1, alpha.
+
+- **Checked against Coalesce's live API:** starting a job by ID with key-pair Snowflake credentials, polling its status, and reading its results, nodes and Snowflake account.
+- **Not yet run against it:** node selectors, run parameters and basic-auth Snowflake credentials. These follow Coalesce's API reference.
+- **Lineage:** the task's inputs and outputs and the child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4, deferred and not, with a file transport and in a lineage backend, where the child jobs nest under the task.
 
 ### A task that ends with its DAG run
 
-When a task is the last to finish in its DAG run, the scheduler can close the DAG run, and the OpenLineage listener send the DAG run's COMPLETE, before the listener sends the task's own COMPLETE. A lineage backend that treats the DAG run's COMPLETE as final may then show the task as still running, with no duration and no inputs or outputs, though the task's COMPLETE carries them. At least one backend has been seen doing this (Datadog Data Jobs Monitoring, December 2026), with stock Airflow operators as well as this one. The events are valid OpenLineage either way.
+When a task is the last to finish in its DAG run, the scheduler can close the DAG run, and the OpenLineage listener send the DAG run's COMPLETE, before the listener sends the task's own COMPLETE. Some lineage backends treat the DAG run's COMPLETE as final and may then show the task as still running, with no duration and no inputs or outputs, though the task's COMPLETE carries them. This happens with stock Airflow operators as well as this one, and the events are valid OpenLineage either way.
 
-The operator narrows the window by reading the lineage before the task ends (see [OpenLineage](#openlineage)), but can't close it. If your backend shows this, make sure the DAG run doesn't end at the same moment as the Coalesce task, for example with a downstream task after it. That moves the race to whichever task then finishes last.
+The operator narrows the window by reading the lineage before the task ends (see OpenLineage above), but can't close it. If your backend shows this, make sure the DAG run doesn't end at the same moment as the Coalesce task, for example with a downstream task after it. That moves the race to whichever task then finishes last.
 
 Not in 0.1:
 
@@ -227,30 +231,8 @@ Not in 0.1:
 - Column-level lineage, and schema facets from Coalesce's column metadata.
 - A link to the Coalesce run in the Airflow UI.
 
-Issues and pull requests are welcome.
-
-## Development
-
-```bash
-uv venv && source .venv/bin/activate
-uv pip install -c "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt" \
-  "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest jsonschema ruff
-AIRFLOW_HOME="$(mktemp -d)" pytest
-ruff check . && ruff format --check .
-```
-
-The tests need no Coalesce account: they run against a fake API that answers with fixtures shaped like Coalesce's responses (`tests/fixtures/`). CI runs them on Airflow 2.11 and 3.0 through 3.4, each with the OpenLineage provider that release's constraints pin.
-
-## Releasing
-
-Releases go to PyPI from `.github/workflows/release.yml` through [Trusted Publishing](https://docs.pypi.org/trusted-publishers/), so the repository holds no PyPI token.
-
-1. Set `__version__` in `src/airflow_provider_coalesce/__init__.py`, move the CHANGELOG's entries under that version, and merge to `main`.
-2. Optionally, run the Release workflow by hand (Actions → Release → Run workflow) to publish that build to TestPyPI first, then try `pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ airflow-provider-coalesce`.
-3. Publish a GitHub release whose tag is `v` plus the version, e.g. `v0.1.0`. The workflow builds the sdist and wheel, fails if the tag doesn't match `__version__`, and uploads them to PyPI.
-
-The PyPI project trusts this repository's `release.yml` in the `pypi` environment, and TestPyPI the same file in the `testpypi` environment. Renaming the workflow file or either environment breaks publishing until the publisher on PyPI is updated to match.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/kyletaylored/airflow-provider-coalesce/blob/main/CONTRIBUTING.md) for running the tests and cutting a release.
 
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache License 2.0](https://github.com/kyletaylored/airflow-provider-coalesce/blob/main/LICENSE).
