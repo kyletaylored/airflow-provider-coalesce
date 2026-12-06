@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/kyletaylored/airflow-provider-coalesce/compare/v0.1.0...v0.1.1) (2026-12-06)
+
+
+### Documentation
+
+* keep the README to using the package ([a4e5429](https://github.com/kyletaylored/airflow-provider-coalesce/commit/a4e542921399fce90d66d604ce042264052f9716))
+* mark 0.1.0 as released in the changelog ([a2b1e50](https://github.com/kyletaylored/airflow-provider-coalesce/commit/a2b1e5091f0ddbba9678990c407f0e40a04706e0))
+
 ## 0.1.0 (2026-12-05)
 
 First release.
