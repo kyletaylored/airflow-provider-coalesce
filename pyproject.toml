@@ -44,6 +44,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/kyletaylored/airflow-provider-coalesce"
+Source = "https://github.com/kyletaylored/airflow-provider-coalesce"
 Issues = "https://github.com/kyletaylored/airflow-provider-coalesce/issues"
 Changelog = "https://github.com/kyletaylored/airflow-provider-coalesce/blob/main/CHANGELOG.md"
 
