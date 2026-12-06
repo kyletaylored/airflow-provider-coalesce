@@ -5,9 +5,7 @@
 
 ### Documentation
 
-* keep the README to using the package ([f6b848f](https://github.com/kyletaylored/airflow-provider-coalesce/commit/f6b848f1a627aa9f6e2051d23d68480e93d4bec2))
 * keep the README to using the package ([a4e5429](https://github.com/kyletaylored/airflow-provider-coalesce/commit/a4e542921399fce90d66d604ce042264052f9716))
-* mark 0.1.0 as released in the changelog ([fe71837](https://github.com/kyletaylored/airflow-provider-coalesce/commit/fe71837260a2df8b06bf4a1a8b9118c4afba0ead))
 * mark 0.1.0 as released in the changelog ([a2b1e50](https://github.com/kyletaylored/airflow-provider-coalesce/commit/a2b1e5091f0ddbba9678990c407f0e40a04706e0))
 
 ## 0.1.0 (2026-12-05)
