@@ -266,7 +266,7 @@ Version 0.1, alpha.
 
 - **Checked against Coalesce's live API:** starting a job by ID with key-pair Snowflake credentials, polling its status, and reading its results, nodes and Snowflake account.
 - **Not yet run against it:** node selectors, run parameters and basic-auth Snowflake credentials. These follow Coalesce's API reference.
-- **Lineage:** the task's inputs and outputs and the child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4, deferred and not, with a file transport and in a lineage backend, where the child jobs nest under the task.
+- **Lineage:** the task's inputs and outputs and the child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4, deferred and not, with a file transport and in two lineage backends, one of them the open-source [Marquez](https://marquezproject.ai), where the child jobs nest under the task. CI checks it in Marquez on every pull request: a DAG with `CoalesceRunOperator` runs against a fake Coalesce API with an HTTP transport to Marquez, and the test reads back the task's input and output tables, a child job per node with its own tables, each child job's parent run and the rows inserted.
 
 ### A task that ends with its DAG run
 

@@ -1,0 +1,30 @@
+# Marquez, an open-source OpenLineage backend, for tests/marquez: its API on localhost:5000 (admin and
+# healthcheck on 5001) and the Postgres it stores lineage in. CI runs the same images as service containers.
+name: airflow-provider-coalesce-marquez
+
+services:
+  marquez:
+    image: marquezproject/marquez:0.50.0
+    environment:
+      MARQUEZ_PORT: "5000"
+      MARQUEZ_ADMIN_PORT: "5001"
+      POSTGRES_HOST: db
+      SEARCH_ENABLED: "false"
+    ports:
+      - "5000:5000"
+      - "5001:5001"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: marquez
+      POSTGRES_USER: marquez
+      POSTGRES_PASSWORD: marquez
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "marquez"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
