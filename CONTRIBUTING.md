@@ -12,6 +12,14 @@ ruff check . && ruff format --check .
 
 The tests need no Coalesce account: they run against a fake API that answers with fixtures shaped like Coalesce's responses (`tests/fixtures/`). CI runs them on Airflow 2.11 and 3.0 through 3.4, each with the OpenLineage provider that release's constraints pin.
 
+`tests/marquez` checks the lineage end to end in [Marquez](https://marquezproject.ai), an open-source OpenLineage backend. It runs a DAG with `CoalesceRunOperator` against the fake API, served over HTTP, with an HTTP transport to Marquez, then reads the lineage back from Marquez's API. It needs Docker and Airflow 3 with the OpenLineage provider, so plain `pytest` leaves it out. To run it:
+
+```bash
+tests/marquez/run.sh
+```
+
+The script starts Marquez 0.50.0 and its Postgres with `tests/marquez/docker-compose.yml`, waits for Marquez's healthcheck, runs `pytest -m marquez tests/marquez` and stops them. `KEEP_MARQUEZ=1` leaves Marquez running, with its API on http://localhost:5000. CI runs the same script on every pull request, on Airflow 3.4.0.
+
 ## Releasing
 
 Releases are cut by [release-please](https://github.com/googleapis/release-please) from `.github/workflows/release.yml`, and go to PyPI through [Trusted Publishing](https://docs.pypi.org/trusted-publishers/), so the repository holds no PyPI token.

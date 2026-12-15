@@ -83,4 +83,6 @@ known-first-party = ["airflow_provider_coalesce"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+# The Marquez end-to-end test needs Docker; run it with `pytest -m marquez tests/marquez`.
+addopts = "-ra -m 'not marquez'"
+markers = ["marquez: end to end through a running Marquez (see tests/marquez)"]
