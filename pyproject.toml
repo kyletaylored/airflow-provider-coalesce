@@ -20,10 +20,12 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
     "Topic :: System :: Monitoring",
 ]
 dependencies = [
@@ -40,13 +42,18 @@ dev = [
     "pytest>=8",
     "ruff>=0.8",
     "jsonschema>=4",
+    "hatchling>=1.27",
 ]
 
 [project.urls]
 Homepage = "https://github.com/kyletaylored/airflow-provider-coalesce"
+Documentation = "https://github.com/kyletaylored/airflow-provider-coalesce#readme"
 Source = "https://github.com/kyletaylored/airflow-provider-coalesce"
 Issues = "https://github.com/kyletaylored/airflow-provider-coalesce/issues"
 Changelog = "https://github.com/kyletaylored/airflow-provider-coalesce/blob/main/CHANGELOG.md"
+
+[project.scripts]
+airflow-provider-coalesce = "airflow_provider_coalesce.cli:main"
 
 [project.entry-points.apache_airflow_provider]
 provider_info = "airflow_provider_coalesce:get_provider_info"
@@ -56,6 +63,11 @@ path = "src/airflow_provider_coalesce/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/airflow_provider_coalesce"]
+
+# skills/ is the one copy of the agent skill; the wheel carries it so `python -m airflow_provider_coalesce
+# instructions` prints the version that's installed.
+[tool.hatch.build.targets.wheel.force-include]
+"skills/airflow-provider-coalesce/SKILL.md" = "airflow_provider_coalesce/skills/airflow-provider-coalesce/SKILL.md"
 
 [tool.ruff]
 line-length = 110

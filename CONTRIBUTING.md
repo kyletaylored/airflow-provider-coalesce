@@ -5,7 +5,7 @@
 ```bash
 uv venv && source .venv/bin/activate
 uv pip install -c "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt" \
-  "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest jsonschema ruff
+  "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest jsonschema hatchling ruff
 AIRFLOW_HOME="$(mktemp -d)" pytest
 ruff check . && ruff format --check .
 ```

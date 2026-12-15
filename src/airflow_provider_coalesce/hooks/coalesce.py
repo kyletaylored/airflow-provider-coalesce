@@ -260,6 +260,14 @@ class CoalesceHook(BaseHook):
             if not starting_from:
                 return nodes
 
+    def get_environment(self, environment_id: str | int) -> dict[str, Any]:
+        """``GET /api/v1/environments/{environmentID}``: the environment's ``name``, ``project`` and so on."""
+        return self._request("GET", f"/api/v1/environments/{environment_id}")
+
+    def get_job(self, environment_id: str | int, job_id: str | int) -> dict[str, Any]:
+        """``GET /api/v1/environments/{environmentID}/jobs/{jobID}``: the job's ``name`` and selectors."""
+        return self._request("GET", f"/api/v1/environments/{environment_id}/jobs/{job_id}")
+
     def wait_for_run(
         self, run_id: str | int, *, poll_interval: float = 30, timeout: float = 3600
     ) -> dict[str, Any]:

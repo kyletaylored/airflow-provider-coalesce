@@ -48,7 +48,7 @@ jobs:
         run: |
           uv pip install --system -c "$CONSTRAINTS" \
             "apache-airflow==${{ matrix.airflow }}" apache-airflow-providers-openlineage \
-            -e . pytest jsonschema
+            -e . pytest jsonschema hatchling
       - run: pip list | grep -iE "^(apache-airflow|openlineage|httpx)"
       - run: python -m pytest
 

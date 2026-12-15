@@ -61,6 +61,10 @@ class FakeCoalesce:
             return httpx.Response(200, json={"data": page, "next": page[-1]["id"] if more else None})
         if path == "/api/v1/environments":
             return httpx.Response(200, json={"data": [{"id": "2"}]})
+        if path == "/api/v1/environments/2":
+            return httpx.Response(200, json={"id": "2", "name": "Production", "project": "1"})
+        if path == "/api/v1/environments/2/jobs/1":
+            return httpx.Response(200, json={"id": "1", "name": "Customer orders", "includeSelector": ""})
         return httpx.Response(404, json={"error": {"errorString": "Not found", "errorDetail": path}})
 
     def calls(self, method: str | None = None, path: str | None = None) -> list[httpx.Request]:
