@@ -16,6 +16,7 @@ from conftest import PEM
 import airflow_provider_coalesce
 from airflow_provider_coalesce import cli
 from airflow_provider_coalesce.hooks import coalesce as hook_module
+from airflow_provider_coalesce.hooks.coalesce import CoalesceApiError, CoalesceHook
 
 TOKEN = "cst-0123456789abcdef"
 SKILL = Path(__file__).parents[1] / "skills" / "airflow-provider-coalesce" / "SKILL.md"
@@ -362,3 +363,41 @@ def test_lineage_with_a_malformed_host_exits_1_without_a_traceback(capsys, conne
         "run: python -m airflow_provider_coalesce check --coalesce-conn-id coalesce_default" in captured.err
     )
     assert "Traceback" not in captured.err and TOKEN not in captured.err
+
+
+ENV_TOKEN = "cst-from-the-environment-42"
+
+
+@pytest.fixture
+def env_connection(monkeypatch):
+    """``coalesce_default`` from an AIRFLOW_CONN_ variable, resolved by Airflow as it would be in a deployment."""
+    conn = {"conn_type": "coalesce", "host": "https://app.coalescesoftware.io", "password": ENV_TOKEN}
+    monkeypatch.setenv("AIRFLOW_CONN_COALESCE_DEFAULT", json.dumps(conn))
+
+
+def _error_quoting_the_token(exc_type):
+    def request(self, method, path, **kwargs):
+        token = self._credentials[1]
+        if exc_type is CoalesceApiError:
+            raise CoalesceApiError(500, method, path, f"bearer {token} rejected by the proxy")
+        raise exc_type(f"bearer {token} rejected by the proxy")
+
+    return request
+
+
+@pytest.mark.parametrize("exc_type", [CoalesceApiError, RuntimeError])
+def test_check_redacts_the_connections_token(capsys, env_connection, openlineage, monkeypatch, exc_type):
+    monkeypatch.setattr(CoalesceHook, "_request", _error_quoting_the_token(exc_type))
+    code, out = run(capsys, "check")
+    assert code == 1 and lines(out)["coalesce"] == "FAIL"
+    assert "bearer *** rejected by the proxy" in out
+    assert ENV_TOKEN not in out
+
+
+def test_lineage_redacts_the_connections_token(capsys, env_connection, monkeypatch):
+    monkeypatch.setattr(CoalesceHook, "_request", _error_quoting_the_token(RuntimeError))
+    code = cli.main(["lineage", "--environment-id", "2", "--run-id", "7"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Couldn't read Coalesce run 7 (RuntimeError: bearer *** rejected by the proxy)" in captured.err
+    assert ENV_TOKEN not in captured.out + captured.err

@@ -106,6 +106,16 @@ def _error(exc: Exception, *secrets: str | None) -> str:
     return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
 
 
+def hook_token(hook: CoalesceHook | None) -> str | None:
+    """The token the hook authenticates with, to redact from messages; None if it has none yet."""
+    if hook is None:
+        return None
+    try:
+        return hook._credentials[1]
+    except Exception:
+        return None
+
+
 def _not_found(exc: Exception) -> bool:
     # airflow.exceptions on 2.x, airflow.sdk.exceptions on 3.x.
     return type(exc).__name__ == "AirflowNotFoundException"
@@ -210,7 +220,7 @@ def check_coalesce(coalesce_conn_id: str) -> tuple[Result, CoalesceHook | None]:
             "Create a coalesce connection: host = your Coalesce base URL, password = an API token "
             "(Deploy → Generate Access Token), in your secrets backend or an AIRFLOW_CONN_ variable.",
         ), None
-    token = hook._token_override
+    token = hook_token(hook)
     host = redact(hook.base_url, token)
     try:
         hook._request("GET", "/api/v1/environments", params={"limit": 1})
@@ -385,12 +395,12 @@ def print_results(results: Sequence[Result]) -> None:
 # --- lineage ----------------------------------------------------------------------------------------------
 
 
-def lineage_report(args: argparse.Namespace) -> tuple[dict[str, Any], list[str]]:
+def lineage_report(args: argparse.Namespace, hook: CoalesceHook) -> tuple[dict[str, Any], list[str]]:
     """What the operator reports for the run, and the reasons it would report nothing."""
     from airflow_provider_coalesce.lineage import read_run_graph, snowflake_namespace
     from airflow_provider_coalesce.snowflake import snowflake_account
 
-    graph = read_run_graph(make_hook(args.coalesce_conn_id), args.environment_id, args.run_id)
+    graph = read_run_graph(hook, args.environment_id, args.run_id)
     account = graph.account or args.snowflake_account
     if not account and args.snowflake_conn_id:
         account = snowflake_account(get_connection(args.snowflake_conn_id))
@@ -493,10 +503,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "check":
             results = run_checks(args)
         else:
+            hook = None
             try:
-                report, problems = lineage_report(args)
+                hook = make_hook(args.coalesce_conn_id)
+                report, problems = lineage_report(args, hook)
             except Exception as exc:
-                print(f"Couldn't read Coalesce run {args.run_id} ({_error(exc)})")
+                print(f"Couldn't read Coalesce run {args.run_id} ({_error(exc, hook_token(hook))})")
                 print(
                     f"To find out why, run: python -m airflow_provider_coalesce check --coalesce-conn-id {args.coalesce_conn_id}"
                 )
