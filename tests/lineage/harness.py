@@ -109,7 +109,12 @@ def run_dag(airflow_home: Path, namespace: str, env: dict[str, str]) -> None:
         airflow = [sys.executable, "-m", "airflow"]
         subprocess.run([*airflow, "db", "migrate"], env=full_env, check=True, capture_output=True)
         run = subprocess.run([*airflow, "dags", "test", DAG_ID], env=full_env, capture_output=True, text=True)
-    assert run.returncode == 0, run.stdout[-4000:] + run.stderr[-4000:]
+    output = run.stdout + run.stderr
+    (airflow_home / "dags-test.log").write_text(output)
+    # What the OpenLineage listener and client did: pytest shows it with any test that fails.
+    print("--- OpenLineage in the DAG run's log")
+    print("\n".join(line for line in output.splitlines() if "lineage" in line.lower()))
+    assert run.returncode == 0, output[-8000:]
 
 
 def eventually(
