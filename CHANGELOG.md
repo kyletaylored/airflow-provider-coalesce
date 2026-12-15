@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/kyletaylored/airflow-provider-coalesce/compare/v0.2.1...v0.2.2) (2026-12-15)
+
+
+### Fixed
+
+* say which engine produced the per-node child jobs ([#18](https://github.com/kyletaylored/airflow-provider-coalesce/issues/18)) ([f913b4f](https://github.com/kyletaylored/airflow-provider-coalesce/commit/f913b4f6149e1cfdc98c9e41df6b86ef8841d800))
+* send the per-node child events on a connection of their own ([#21](https://github.com/kyletaylored/airflow-provider-coalesce/issues/21)) ([e2856a6](https://github.com/kyletaylored/airflow-provider-coalesce/commit/e2856a66fd872fd7d7433b7b3f8e9d362810728c))
+
 ## [0.2.1](https://github.com/kyletaylored/airflow-provider-coalesce/compare/v0.2.0...v0.2.1) (2026-12-15)
 
 
