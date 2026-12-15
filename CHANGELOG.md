@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/kyletaylored/airflow-provider-coalesce/compare/v0.2.0...v0.2.1) (2026-12-15)
+
+
+### Fixed
+
+* redact the connection's token from lineage errors too ([9c59c0c](https://github.com/kyletaylored/airflow-provider-coalesce/commit/9c59c0c0da8c531e591749ebc698107cb79a7a44))
+* report check and lineage errors instead of crashing ([0e99920](https://github.com/kyletaylored/airflow-provider-coalesce/commit/0e99920a9efdd2e42373b88f908028a70203aefe))
+
 ## [0.2.0](https://github.com/kyletaylored/airflow-provider-coalesce/compare/v0.1.1...v0.2.0) (2026-12-15)
 
 
