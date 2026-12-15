@@ -22,7 +22,7 @@ The tests need no Coalesce account: they run against a fake API that answers wit
 
 Each script starts its backend, waits for it, runs `pytest -m lineage tests/lineage/<backend>` and stops it; `KEEP_MARQUEZ=1` and `KEEP_DATAHUB=1` leave the backend running. Extra arguments go to pytest.
 
-The DataHub test checks the task's DataJob and tables. DataHub 1.9 rejects the per-node child job events ("Unable to determine orchestrator"), so the test that would check them is a strict `xfail`: if DataHub starts accepting them, it fails until it's updated.
+The DataHub test checks the task's DataJob and tables, and a DataJob per node beside it. DataHub 1.9 doesn't nest child jobs under their parent, so it doesn't check for that.
 
 The Datadog workflow needs three repository secrets, and skips with a notice when they're missing, as they are on pull requests from forks:
 
