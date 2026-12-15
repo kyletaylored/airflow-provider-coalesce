@@ -6,11 +6,13 @@
 # while it installs Airflow.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+source tests/lineage/lib.sh
 
 DATAHUB_VERSION="${DATAHUB_VERSION:-v1.9.1}"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/airflow-provider-coalesce/datahub-$DATAHUB_VERSION"
 compose_file="$cache/docker-compose.yml"
 if [ ! -f "$compose_file" ]; then
+  group "Render DataHub's quickstart-postgres profile"
   # The profile is split across docker/profiles and the env files beside it, so render it into one file:
   # DataHub's mounts go under the cache instead of $HOME, and GMS runs without auth, as in the quickstart.
   # The token-service values only sign tokens, which nothing uses without auth.
@@ -27,22 +29,33 @@ if [ ! -f "$compose_file" ]; then
   ) | sed -e "s#$HOME/#$cache/home/#g" \
     -e 's/METADATA_SERVICE_AUTH_ENABLED: "true"/METADATA_SERVICE_AUTH_ENABLED: "false"/' >"$compose_file.tmp"
   mv "$compose_file.tmp" "$compose_file"
+  endgroup
 fi
 compose=(docker compose -p airflow-provider-coalesce-datahub -f "$compose_file" --profile quickstart-postgres)
 services=(postgres opensearch system-update-quickstart-postgres datahub-gms-quickstart-postgres)
 
 if [ "${1:-}" = pull ]; then
+  # One line per image, not per layer; a failed pull still prints its error.
   "${compose[@]}" pull --quiet "${services[@]}"
   exit
 fi
 
+stop() {
+  [ "${KEEP_DATAHUB:-}" = 1 ] && return
+  group "Stop DataHub"
+  "${compose[@]}" down -v
+  endgroup
+}
+
 # GMS, and through depends_on Postgres, OpenSearch and the system-update job; not the frontend or actions.
-"${compose[@]}" up -d datahub-gms-quickstart-postgres
-trap '[ "${KEEP_DATAHUB:-}" = 1 ] || "${compose[@]}" down -v' EXIT
+group "Start DataHub"
+"${compose[@]}" up -d --quiet-pull datahub-gms-quickstart-postgres
+trap stop EXIT
 for _ in $(seq 1 180); do
   curl -sf http://localhost:8080/health >/dev/null && break
   sleep 5
 done
+endgroup
 if ! curl -sf http://localhost:8080/health >/dev/null; then
   echo "DataHub GMS didn't become healthy" >&2
   "${compose[@]}" ps -a >&2
