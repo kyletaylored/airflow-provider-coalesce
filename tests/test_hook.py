@@ -66,6 +66,12 @@ def test_list_nodes_reads_every_page_with_details(hook, fake):
     assert [p.url.params.get("startingFrom") for p in pages] == [None, "src-orders", "stg-orders"]
 
 
+def test_get_environment_and_job(hook, fake):
+    assert hook.get_environment("2")["name"] == "Production"
+    assert hook.get_job("2", "1")["name"] == "Customer orders"
+    assert [r.url.path for r in fake.requests] == ["/api/v1/environments/2", "/api/v1/environments/2/jobs/1"]
+
+
 def test_api_errors_carry_coalesces_message(hook, fake):
     fake.queue(
         "POST",

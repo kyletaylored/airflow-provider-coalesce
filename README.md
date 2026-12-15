@@ -21,6 +21,7 @@ This provider asks Coalesce, after the run, which tables the run read and built,
 | `CoalesceRunOperator` | Starts a run of a job (or of the nodes a selector picks) and waits for it. Sync or deferrable. Reports lineage. |
 | `CoalesceRunTrigger` | Polls the run's status asynchronously in the triggerer. |
 | `coalesce_lineage` | The lineage on its own, for a Coalesce operator you already have. |
+| `python -m airflow_provider_coalesce` | Setup instructions for coding agents, a setup check, and a run's lineage. |
 
 ## Install
 
@@ -39,6 +40,22 @@ pip install airflow-provider-coalesce
 Airflow finds the provider through its `apache_airflow_provider` entry point: it shows up in `airflow providers list`, and the `coalesce` connection type shows up in the connection form.
 
 If the Snowflake provider (`apache-airflow-providers-snowflake`) is installed, its account-name normalization is used for dataset namespaces, so the names match the ones its own operators emit.
+
+## Install with an AI agent
+
+A coding agent (Claude Code, Codex, Cursor and others) can do the install for you. Paste this into the agent, in your Airflow project:
+
+```text
+Install airflow-provider-coalesce in this Airflow project: add it to the project's dependencies, install it, run `python -m airflow_provider_coalesce instructions`, and follow those instructions. Ask me before changing deployment config or starting a Coalesce run, and never print or commit secrets.
+```
+
+`instructions` prints the package's [agent skill](https://github.com/kyletaylored/airflow-provider-coalesce/blob/main/skills/airflow-provider-coalesce/SKILL.md), the copy that matches the installed version. It walks the agent through adding the package where your Airflow is installed (requirements, an image, the Helm chart, Astronomer, MWAA or Cloud Composer), creating the connections through your secrets backend, finding the environment and job IDs, adding the operator to a DAG (or `coalesce_lineage` to the Coalesce operator you already have), and checking the result with `check` and `lineage` (see "Check a setup" below). It asks before editing deployment config or starting a run, since a run spends Coalesce and Snowflake credits.
+
+Agents that load [Agent Skills](https://agentskills.io) can install the skill itself:
+
+```bash
+npx skills add kyletaylored/airflow-provider-coalesce
+```
 
 ## Set up the connection
 
@@ -85,6 +102,8 @@ CoalesceRunOperator(
     deferrable=True,
 )
 ```
+
+The environment ID is in Coalesce under **Build Settings → Environments**, or in the URL after selecting the environment on the **Deploy** page. Its jobs, with their IDs, are on the **Deploy** page once the environment is selected.
 
 Run the nodes a selector picks instead of a job, with run parameters:
 
@@ -210,6 +229,36 @@ hook.list_nodes("2")  # every node in the environment, all pages
 ```
 
 `runStatus` is one of `initializing`, `rendering`, `waitingToRun`, `running`, `completed`, `failed` or `canceled`. `airflow_provider_coalesce.snowflake.snowflake_user_credentials(conn)` builds `user_credentials` from a Snowflake connection.
+
+## Check a setup
+
+The package has a small command-line tool, as `python -m airflow_provider_coalesce` or `airflow-provider-coalesce`. Run it where Airflow runs, so it sees the same connections: environment variables, secrets backends and the metadata database. It only reads from Coalesce, and prints no secrets.
+
+```bash
+python -m airflow_provider_coalesce check \
+  --coalesce-conn-id coalesce_default \
+  --snowflake-conn-id snowflake_coalesce \
+  --environment-id 2 \
+  --job-id 1
+```
+
+`check` prints `PASS`, `WARN`, `FAIL` or `SKIP` for each of these, with a one-line fix under each warning or failure, and exits 1 if anything failed:
+
+| Check | |
+|---|---|
+| `provider` | Airflow registers the provider and its `coalesce` connection type. |
+| `openlineage` | The OpenLineage provider is installed and has a transport. A warning, not a failure, when it isn't: lineage is optional. |
+| `coalesce` | The Coalesce connection resolves and its token works (the same call as the connection form's **Test** button). |
+| `environment`, `job` | The environment exists, and the job exists in it (`GET /api/v1/environments/{envID}` and `.../jobs/{jobID}`). Only with `--environment-id` and `--job-id`. |
+| `snowflake` | The Snowflake connection builds the credentials a run sends: a login, and a private key or a password. Only with `--snowflake-conn-id`. |
+
+After a run, `lineage` prints what the operator reports to OpenLineage for it: the task's input and output tables, with rows inserted, and the child job for each node. It exits 1 if the run would report no lineage, because no node completed or there's no Snowflake account to name the tables by (pass `--snowflake-conn-id` or `--snowflake-account` if Coalesce doesn't report the run's). `--json` prints it as JSON.
+
+```bash
+python -m airflow_provider_coalesce lineage --environment-id 2 --run-id 7
+```
+
+The run ID is the task's return value (Coalesce's `runCounter`), also in its log as `Coalesce run <N> completed`.
 
 ## Status and limits
 
