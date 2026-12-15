@@ -1,13 +1,23 @@
 name: Release
 
-# A push to main runs release-please, which keeps a release PR open with the next version and its
-# changelog. Merging that PR makes release-please tag vX.Y.Z and create the GitHub release, and the
-# same run then builds and publishes to PyPI. A manual run goes to TestPyPI only. Both publish with
-# Trusted Publishing, so there is no API token to store.
+# Every push to main runs CI (ci.yml) first, and nothing below happens unless it passes: no release PR update, no
+# tag, no GitHub release and no upload. After CI, release-please keeps a release PR open with the next version and
+# its changelog. Merging that PR makes the run for the merge commit tag it vX.Y.Z and create the GitHub release,
+# then build and publish to PyPI. A manual run runs CI, then publishes to TestPyPI only. Both publish with Trusted
+# Publishing, so there is no API token to store.
 #
-# Publishing lives in this workflow, not in one triggered by `release: published`, because a release
-# created with GITHUB_TOKEN doesn't trigger other workflows. PyPI's and TestPyPI's publishers trust
-# this file's name and its pypi and testpypi environments, so keep all three as they are.
+# Only the run for the release PR's own merge commit may cut its release, so what's published is always the
+# commit that run's CI checked. release-please would otherwise release any merged release PR it finds, so a later
+# commit's run could release an earlier merge whose CI failed or hadn't finished. CONTRIBUTING.md says what to do
+# when CI fails on the merge commit.
+#
+# The release PR job has a concurrency group, so two runs never update the PR at once; a newer pending run
+# replaces an older one, which is fine because each works from main's latest commit. The release job has none:
+# each release PR has one run that can release it, and a shared group could cancel it while it waited.
+#
+# Publishing lives in this workflow, not in one triggered by `release: published`, because a release created with
+# GITHUB_TOKEN doesn't trigger other workflows. PyPI's and TestPyPI's publishers trust this file's name and its
+# pypi and testpypi environments, so keep all three as they are.
 on:
   push:
     branches: [main]
@@ -16,14 +26,61 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
-  release-please:
-    name: Release PR
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      DD_API_KEY: ${{ secrets.DD_API_KEY }}
+      DD_APP_KEY: ${{ secrets.DD_APP_KEY }}
+      DD_SITE: ${{ secrets.DD_SITE }}
+
+  plan:
+    name: Release plan
     if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      releasing: ${{ steps.plan.outputs.releasing }}
+    steps:
+      - name: Check whether this commit merged the release PR
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pending=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --state merged \
+            --label "autorelease: pending" --json mergeCommit --jq '.[].mergeCommit.oid')
+          if grep -qx "$GITHUB_SHA" <<<"$pending"; then
+            echo "This commit merged the release PR, so this run releases it once CI passes."
+            echo "releasing=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "releasing=false" >>"$GITHUB_OUTPUT"
+          fi
+
+  release-pr:
+    name: Release PR
+    needs: [ci, plan]
+    if: needs.plan.outputs.releasing != 'true'
+    concurrency:
+      group: release-pr
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          # Only the release job cuts releases.
+          skip-github-release: true
+
+  release:
+    name: Tag and release
+    needs: [ci, plan]
+    if: needs.plan.outputs.releasing == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -38,34 +95,42 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          # The release PR job opens the next one on the next push, so two runs never write it at once.
+          skip-github-pull-request: true
 
   build:
     name: Build
-    needs: release-please
-    # release-please is skipped on a manual run, so check its outcome rather than relying on the default.
+    needs: [ci, release]
+    # release is skipped on a manual run and on most pushes, so check the outcomes rather than relying on the
+    # default, which would skip this too.
     if: >-
-      !cancelled() && (
+      !cancelled() && needs.ci.result == 'success' && (
         github.event_name == 'workflow_dispatch' ||
-        needs.release-please.outputs.release_created == 'true'
+        needs.release.outputs.release_created == 'true'
       )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           # The release's tag, or the ref a manual run was started on.
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.release.outputs.tag_name }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv build
       - run: uvx twine check --strict dist/*
-      - name: Check the release matches the built version
-        if: needs.release-please.outputs.release_created == 'true'
+      - name: Check the release matches the built version and the commit CI checked
+        if: needs.release.outputs.release_created == 'true'
         env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-          VERSION: ${{ needs.release-please.outputs.version }}
+          TAG: ${{ needs.release.outputs.tag_name }}
+          VERSION: ${{ needs.release.outputs.version }}
         run: |
           if [[ "$TAG" != "v$VERSION" ]]; then
             echo "::error::Release tag $TAG isn't v$VERSION"
+            exit 1
+          fi
+          tagged=$(git rev-parse HEAD)
+          if [[ "$tagged" != "$GITHUB_SHA" ]]; then
+            echo "::error::$TAG is on $tagged, but this run's CI checked $GITHUB_SHA"
             exit 1
           fi
           wheel=$(basename dist/*.whl)
@@ -83,11 +148,11 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    needs: [release-please, build]
+    needs: [release, build]
     if: >-
       !cancelled() &&
       needs.build.result == 'success' &&
-      needs.release-please.outputs.release_created == 'true'
+      needs.release.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -104,7 +169,7 @@ jobs:
   testpypi:
     name: Publish to TestPyPI
     needs: build
-    # build depends on release-please, which a manual run skips; without this, the skip would carry down.
+    # build depends on release, which a manual run skips; without this, the skip would carry down.
     if: >-
       !cancelled() &&
       needs.build.result == 'success' &&
