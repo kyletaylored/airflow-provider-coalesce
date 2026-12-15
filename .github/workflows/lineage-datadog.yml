@@ -36,6 +36,11 @@ jobs:
             echo "present=true" >>"$GITHUB_OUTPUT"
           else
             echo "::notice title=Datadog lineage test skipped::The DD_API_KEY, DD_APP_KEY and DD_SITE secrets aren't available to this run."
+            {
+              echo "### ⏭️ Lineage in Datadog Data Jobs Monitoring"
+              echo
+              echo "Skipped: the DD_API_KEY, DD_APP_KEY and DD_SITE secrets aren't available to this run, as on pull requests from forks."
+            } >>"$GITHUB_STEP_SUMMARY"
             echo "present=false" >>"$GITHUB_OUTPUT"
           fi
       - if: steps.secrets.outputs.present == 'true'
@@ -54,4 +59,11 @@ jobs:
           uv pip install --system -c "$CONSTRAINTS" \
             "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest
       - if: steps.secrets.outputs.present == 'true'
-        run: tests/lineage/datadog/run.sh -v -rA
+        run: tests/lineage/datadog/run.sh -v -rA --junitxml=lineage.xml
+      - name: Summary
+        if: ${{ !cancelled() && steps.secrets.outputs.present == 'true' }}
+        run: |
+          python3 .github/scripts/pytest_summary.py lineage.xml --checks \
+            --title "Lineage in Datadog Data Jobs Monitoring" \
+            --note "Ran the \`coalesce_lineage\` DAG (\`CoalesceRunOperator\` against the tests' fake Coalesce API) with \`airflow dags test\`, sent its OpenLineage events with the datadog transport and read them back as spans from the Spans search API. It checked that:" \
+            --packages apache-airflow apache-airflow-providers-openlineage openlineage-python --redact DD_API_KEY DD_APP_KEY DD_SITE

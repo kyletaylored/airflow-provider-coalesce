@@ -28,4 +28,12 @@ jobs:
         run: |
           uv pip install --system -c "$CONSTRAINTS" \
             "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest
-      - run: tests/lineage/marquez/run.sh -v
+      - run: tests/lineage/marquez/run.sh -v --junitxml=lineage.xml
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          version=$(sed -n 's|.*image: marquezproject/marquez:||p' tests/lineage/marquez/docker-compose.yml)
+          python3 .github/scripts/pytest_summary.py lineage.xml --checks \
+            --title "Lineage in Marquez $version" \
+            --note "Ran the \`coalesce_lineage\` DAG (\`CoalesceRunOperator\` against the tests' fake Coalesce API) with \`airflow dags test\`, sent its OpenLineage events to Marquez over HTTP and read them back from Marquez's API. It checked that:" \
+            --packages apache-airflow apache-airflow-providers-openlineage openlineage-python

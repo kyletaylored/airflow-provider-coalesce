@@ -23,8 +23,41 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uvx ruff check .
-      - run: uvx ruff format --check .
+      - name: ruff check
+        id: check
+        shell: bash
+        run: uvx ruff check --output-format concise . 2>&1 | tee ruff-check.txt
+      - name: ruff format
+        id: format
+        # Run even when the check fails, so the summary has both.
+        if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
+        shell: bash
+        run: uvx ruff format --check . 2>&1 | tee ruff-format.txt
+      - name: Summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CHECK: ${{ steps.check.outcome }}
+          FORMAT: ${{ steps.format.outcome }}
+        run: |
+          section() {  # outcome, title, output file
+            local icon="❌"; [ "$1" = success ] && icon="✅"
+            echo "#### $icon $2"
+            if [ -s "$3" ]; then
+              echo '```'
+              head -n 50 "$3"
+              [ "$(wc -l <"$3")" -gt 50 ] && echo "… $(wc -l <"$3") lines in all; see the step's log."
+              echo '```'
+            else
+              echo "Didn't run."
+            fi
+          }
+          {
+            icon="❌"; [ "$CHECK" = success ] && [ "$FORMAT" = success ] && icon="✅"
+            echo "### $icon Lint"
+            section "$CHECK" "ruff check" ruff-check.txt
+            section "$FORMAT" "ruff format --check" ruff-format.txt
+          } >>"$GITHUB_STEP_SUMMARY"
 
   test:
     name: Airflow ${{ matrix.airflow }} / Python ${{ matrix.python }}
@@ -58,7 +91,13 @@ jobs:
             "apache-airflow==${{ matrix.airflow }}" apache-airflow-providers-openlineage \
             -e . pytest jsonschema hatchling
       - run: pip list | grep -iE "^(apache-airflow|openlineage|httpx)"
-      - run: python -m pytest
+      - run: python -m pytest --junitxml=pytest.xml
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          python3 .github/scripts/pytest_summary.py pytest.xml \
+            --title "Airflow ${{ matrix.airflow }} / Python ${{ matrix.python }}" \
+            --packages apache-airflow apache-airflow-providers-openlineage openlineage-python
 
   lineage-marquez:
     name: Lineage
@@ -83,4 +122,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv build
-      - run: uvx twine check --strict dist/*
+      - name: twine check
+        id: twine
+        shell: bash
+        run: uvx twine check --strict dist/* 2>&1 | tee twine.txt
+      - name: Summary
+        if: ${{ !cancelled() }}
+        env:
+          TWINE: ${{ steps.twine.outcome }}
+        run: .github/scripts/build_summary.sh "Build" "$TWINE" twine.txt
