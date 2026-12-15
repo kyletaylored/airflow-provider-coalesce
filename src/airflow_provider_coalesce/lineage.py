@@ -268,10 +268,13 @@ def emit_node_lineage(graph: RunGraph, namespace: str, task_instance: TaskInstan
 
 def node_events(node: NodeRun, namespace: str, parent: parent_run.ParentRunFacet) -> list[RunEvent]:
     """The START and COMPLETE/FAIL ``RunEvent``s for one node, as a child of ``parent`` (a ParentRunFacet)."""
+    from airflow.providers.openlineage.utils.utils import get_processing_engine_facet
     from openlineage.client.event_v2 import InputDataset, Job, OutputDataset, Run, RunEvent, RunState
     from openlineage.client.facet_v2 import error_message_run, external_query_run, job_type_job, sql_job
 
-    run_facets: dict[str, Any] = {"parent": parent}
+    # processing_engine is the provider's own, as on the task's events. Some backends need it to tell which
+    # orchestrator sent an event: DataHub rejects events that have neither it nor a producer it recognizes.
+    run_facets: dict[str, Any] = {"parent": parent, **get_processing_engine_facet()}
     if node.query_id:
         run_facets["externalQuery"] = external_query_run.ExternalQueryRunFacet(
             externalQueryId=node.query_id, source=namespace

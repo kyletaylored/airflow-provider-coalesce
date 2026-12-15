@@ -11,9 +11,11 @@ What DataHub 1.9 makes of the events:
   its full OpenLineage job name.
 - A dataset keeps the OpenLineage name's case: ``urn:li:dataset:(urn:li:dataPlatform:snowflake,
   CONTOSO_DW.RAW.CUSTOMERS,PROD)``.
-- The child jobs aren't stored. GMS rejects them with "Unable to determine orchestrator": it takes the
-  orchestrator from a ``processing_engine`` run facet, or from a producer URL it knows (OpenLineage's,
-  Airflow's or Trino's), and the child events have neither.
+- Each child job becomes a DataJob in the same DataFlow, beside the task, with its own input and output
+  datasets. GMS takes a job's orchestrator from its ``processing_engine`` run facet, which the child events
+  carry for that reason; without it, it rejects them ("Unable to determine orchestrator").
+- Nothing nests a child job under the task: DataHub 1.9 keeps no link to an OpenLineage parent run, neither
+  on the DataJob (``inputDatajobEdges``) nor on its run (``parentInstance``), so this doesn't check for one.
 """
 
 from __future__ import annotations
@@ -109,16 +111,12 @@ def test_every_table_is_a_snowflake_dataset(namespace):
     check(assertions)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="DataHub 1.9 rejects the child job events (Unable to determine orchestrator): they carry no "
-    "processing_engine run facet and their producer isn't one GMS recognizes",
-)
-def test_each_node_is_a_datajob_with_its_own_datasets(namespace):
+def test_each_node_is_a_datajob_beside_the_task_with_its_own_datasets(namespace):
     def assertions():
         for node, (inputs, output) in NODES.items():
             child = entity("datajob", job_urn(namespace, f"{TASK_JOB}.{node}"))
+            assert child["dataJobInfo"]["value"]["flowUrn"] == flow_urn(namespace), node
             assert edges(child, "inputDatasetEdges") == {dataset_urn(t) for t in inputs}, node
             assert edges(child, "outputDatasetEdges") == {dataset_urn(output)}, node
 
-    eventually(assertions, timeout=30, errors=(AssertionError, httpx.HTTPError))
+    check(assertions)

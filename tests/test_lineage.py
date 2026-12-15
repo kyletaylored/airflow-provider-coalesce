@@ -38,6 +38,10 @@ def _json(event):
     return json.loads(Serde.to_json(event))
 
 
+def _json_facet(facet):
+    return json.loads(Serde.to_json(facet))
+
+
 def test_read_run_graph_follows_coalesces_dependencies(hook):
     graph = read_run_graph(hook, "2", 7)
     assert graph.account == "MYORG-MYACCOUNT"
@@ -150,6 +154,18 @@ def test_a_child_job_carries_its_nodes_lineage_sql_and_query(hook, emitted):
     job = event["job"]["facets"]
     assert job["sql"]["query"].startswith('INSERT INTO "CONTOSO_DW"."MART"."CUSTOMER_ORDERS"')
     assert (job["jobType"]["integration"], job["jobType"]["processingType"]) == ("COALESCE", "BATCH")
+
+
+def test_a_child_job_says_airflow_runs_it_like_the_tasks_events(hook, emitted):
+    import airflow
+    from airflow.providers.openlineage.utils.utils import get_processing_engine_facet
+
+    coalesce_lineage(hook, "2", 7, task_instance="ti", mode="nodes")
+    expected = _json_facet(get_processing_engine_facet()["processing_engine"])
+    assert (expected["name"], expected["version"]) == ("Airflow", airflow.__version__)
+    for event in emitted:
+        facet = _json(event)["run"]["facets"]["processing_engine"]
+        assert facet == expected, event.eventType
 
 
 def test_a_nodes_sql_lists_all_its_statements(hook, emitted):
