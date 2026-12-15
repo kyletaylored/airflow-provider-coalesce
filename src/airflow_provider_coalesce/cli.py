@@ -16,6 +16,7 @@ import argparse
 import contextlib
 import json
 import logging
+import re
 import sys
 from dataclasses import dataclass
 from importlib import resources
@@ -33,6 +34,11 @@ SKILL_NAME = "airflow-provider-coalesce"
 PACKAGE = "airflow-provider-coalesce"
 
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
+
+HOST_FIX = (
+    "Set the connection's host to your Coalesce region's base URL, such as https://app.coalescesoftware.io, "
+    "with no spaces or line breaks."
+)
 
 
 @dataclass
@@ -82,6 +88,22 @@ def make_hook(coalesce_conn_id: str) -> CoalesceHook:
     return CoalesceHook(
         coalesce_conn_id, base_url=conn.host or DEFAULT_BASE_URL, token=conn.password, retries=1
     )
+
+
+def redact(text: object, *secrets: str | None) -> str:
+    """Text that's safe to print: one line, without the given secrets or credentials in URLs."""
+    text = str(text)
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "***")
+    text = re.sub(r"(\w+://)[^/\s@]*@", r"\1***@", text)
+    return " ".join(text.split())[:300]
+
+
+def _error(exc: Exception, *secrets: str | None) -> str:
+    """``Type: message`` for an exception, redacted."""
+    detail = redact(exc, *secrets)
+    return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
 
 
 def _not_found(exc: Exception) -> bool:
@@ -180,7 +202,7 @@ def check_coalesce(coalesce_conn_id: str) -> tuple[Result, CoalesceHook | None]:
         if _not_found(exc):
             message = f"There's no Airflow connection {coalesce_conn_id!r}"
         else:
-            message = f"Couldn't read connection {coalesce_conn_id!r}: {exc}"
+            message = f"Couldn't read connection {coalesce_conn_id!r} ({_error(exc)})"
         return Result(
             FAIL,
             "coalesce",
@@ -188,6 +210,8 @@ def check_coalesce(coalesce_conn_id: str) -> tuple[Result, CoalesceHook | None]:
             "Create a coalesce connection: host = your Coalesce base URL, password = an API token "
             "(Deploy → Generate Access Token), in your secrets backend or an AIRFLOW_CONN_ variable.",
         ), None
+    token = hook._token_override
+    host = redact(hook.base_url, token)
     try:
         hook._request("GET", "/api/v1/environments", params={"limit": 1})
     except CoalesceApiError as exc:
@@ -195,16 +219,21 @@ def check_coalesce(coalesce_conn_id: str) -> tuple[Result, CoalesceHook | None]:
             fix = "Generate a new token in Coalesce (Deploy → Generate Access Token) and set it as the password."
         else:
             fix = "Set the connection's host to the base URL of your Coalesce region."
-        return Result(FAIL, "coalesce", f"Coalesce at {hook.base_url} answered {exc}", fix), None
+        return Result(FAIL, "coalesce", f"Coalesce at {host} answered {redact(exc, token)}", fix), None
     except httpx.HTTPError as exc:
         return Result(
             FAIL,
             "coalesce",
-            f"Couldn't reach Coalesce at {hook.base_url} ({type(exc).__name__})",
+            f"Couldn't reach Coalesce at {host} ({type(exc).__name__})",
             "Check the connection's host, and that this machine can reach it.",
         ), None
+    except Exception as exc:
+        # For example httpx.InvalidURL, for a host with a space or line break in it.
+        return Result(
+            FAIL, "coalesce", f"Couldn't call Coalesce at {host} ({_error(exc, token)})", HOST_FIX
+        ), None
     return Result(
-        PASS, "coalesce", f"Connection {coalesce_conn_id!r} reaches {hook.base_url}, and its token works"
+        PASS, "coalesce", f"Connection {coalesce_conn_id!r} reaches {host}, and its token works"
     ), hook
 
 
@@ -216,9 +245,9 @@ def _lookup(name: str, read: Callable[[], Any], what: str, fix: str) -> Result:
     except CoalesceApiError as exc:
         if exc.status_code in (400, 404):
             return Result(FAIL, name, f"Coalesce has no {what} for this token ({exc.status_code})", fix)
-        return Result(FAIL, name, f"Couldn't read {what}: {exc}", fix)
+        return Result(FAIL, name, f"Couldn't read {what}: {redact(exc)}", fix)
     except Exception as exc:
-        return Result(FAIL, name, f"Couldn't read {what} ({type(exc).__name__})", fix)
+        return Result(FAIL, name, f"Couldn't read {what} ({_error(exc)})", fix)
     label = found.get("name") if isinstance(found, dict) else None
     return Result(PASS, name, f"{what[0].upper()}{what[1:]} exists" + (f": {label}" if label else ""))
 
@@ -253,7 +282,10 @@ def check_snowflake(snowflake_conn_id: str) -> Result:
     except Exception as exc:
         if _not_found(exc):
             return Result(FAIL, "snowflake", f"There's no Airflow connection {snowflake_conn_id!r}", fix)
-        return Result(FAIL, "snowflake", f"Couldn't read connection {snowflake_conn_id!r}: {exc}", fix)
+        # The error could quote the connection's extras, which hold the key, so only its type is printed.
+        return Result(
+            FAIL, "snowflake", f"Couldn't read connection {snowflake_conn_id!r} ({type(exc).__name__})", fix
+        )
     try:
         credentials = snowflake_user_credentials(conn)
     except Exception as exc:
@@ -294,9 +326,25 @@ def check_snowflake(snowflake_conn_id: str) -> Result:
     return Result(PASS, "snowflake", message)
 
 
+def _guard(name: str, fix: str, check: Callable[[], Any]) -> Any:
+    """Run a check; an exception it didn't expect becomes a FAIL, so the other checks still run."""
+    try:
+        return check()
+    except Exception as exc:
+        return Result(FAIL, name, f"Unexpected error ({_error(exc)})", fix)
+
+
 def run_checks(args: argparse.Namespace) -> list[Result]:
-    results = [check_provider(), check_openlineage()]
-    coalesce, hook = check_coalesce(args.coalesce_conn_id)
+    results = [
+        _guard(
+            "provider", f"Run this with the Python Airflow runs on, with {PACKAGE} installed.", check_provider
+        ),
+        _guard(
+            "openlineage", "Check the [openlineage] section of the Airflow configuration.", check_openlineage
+        ),
+    ]
+    coalesce = _guard("coalesce", HOST_FIX, lambda: check_coalesce(args.coalesce_conn_id))
+    coalesce, hook = (coalesce, None) if isinstance(coalesce, Result) else coalesce
     results.append(coalesce)
     if args.job_id and not args.environment_id:
         results.append(
@@ -312,7 +360,8 @@ def run_checks(args: argparse.Namespace) -> list[Result]:
         if args.job_id:
             results.append(check_job(hook, args.environment_id, args.job_id))
     if args.snowflake_conn_id:
-        results.append(check_snowflake(args.snowflake_conn_id))
+        fix = "Check the Snowflake connection's login, password and extras."
+        results.append(_guard("snowflake", fix, lambda: check_snowflake(args.snowflake_conn_id)))
     else:
         results.append(Result(SKIP, "snowflake", "Skipped: no --snowflake-conn-id"))
     return results
@@ -447,7 +496,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             try:
                 report, problems = lineage_report(args)
             except Exception as exc:
-                print(f"Couldn't read Coalesce run {args.run_id}: {exc}")
+                print(f"Couldn't read Coalesce run {args.run_id} ({_error(exc)})")
+                print(
+                    f"To find out why, run: python -m airflow_provider_coalesce check --coalesce-conn-id {args.coalesce_conn_id}"
+                )
                 return 1
     if args.command == "check":
         print_results(results)

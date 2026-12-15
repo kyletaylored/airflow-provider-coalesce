@@ -283,3 +283,82 @@ def test_lineage_of_an_unknown_run_exits_1(capsys, connections):
     code = cli.main(["lineage", "--environment-id", "2", "--run-id", "8"])
     err = capsys.readouterr().err
     assert code == 1 and "Couldn't read Coalesce run 8" in err
+
+
+# --- errors -------------------------------------------------------------------------------------------
+
+
+def test_a_malformed_host_fails_with_a_fix_instead_of_crashing(capsys, connections, openlineage):
+    connections["coalesce_default"].host = "https://app.coalescesoftware.io/\nhttps://app.coalescesoftware.io"
+    code, out = run(
+        capsys, "check", "--environment-id", "2", "--job-id", "1", "--snowflake-conn-id", "contoso_snowflake"
+    )
+    assert code == 1
+    assert lines(out) == {
+        "provider": "PASS",
+        "openlineage": "PASS",
+        "coalesce": "FAIL",
+        "environment": "SKIP",
+        "job": "SKIP",
+        "snowflake": "PASS",
+    }
+    assert "InvalidURL" in out
+    assert "fix: Set the connection's host to your Coalesce region's base URL" in out
+    assert TOKEN not in out
+    assert "1 failed, 0 warnings" in out
+
+
+def test_credentials_in_the_host_are_never_printed(capsys, connections, openlineage):
+    connections["coalesce_default"].host = "https://svc:hunter2@app.coalescesoftware.io"
+    code, out = run(capsys, "check")
+    assert code == 0
+    assert "reaches https://***@app.coalescesoftware.io" in out
+    assert "hunter2" not in out and TOKEN not in out
+
+
+def test_an_unexpected_error_in_a_check_fails_it_and_the_rest_still_run(
+    capsys, connections, openlineage, monkeypatch
+):
+    def boom():
+        raise RuntimeError(f"providers manager exploded, token {TOKEN}\nat line 2")
+
+    monkeypatch.setattr(cli, "check_provider", boom)
+    code, out = run(capsys, "check", "--environment-id", "2")
+    assert code == 1
+    assert lines(out) == {
+        "provider": "FAIL",
+        "openlineage": "PASS",
+        "coalesce": "PASS",
+        "environment": "PASS",
+        "snowflake": "SKIP",
+    }
+    assert "Unexpected error (RuntimeError: providers manager exploded" in out
+    assert "fix: Run this with the Python Airflow runs on" in out
+    assert "1 failed, 0 warnings" in out
+
+
+def test_an_unexpected_error_in_the_coalesce_check_skips_the_lookups(
+    capsys, connections, openlineage, monkeypatch
+):
+    monkeypatch.setattr(cli, "check_coalesce", lambda conn_id: 1 / 0)
+    code, out = run(capsys, "check", "--environment-id", "2")
+    assert code == 1
+    assert (lines(out)["coalesce"], lines(out)["environment"]) == ("FAIL", "SKIP")
+    assert "Unexpected error (ZeroDivisionError: division by zero)" in out
+
+
+def test_redact_removes_secrets_url_credentials_and_line_breaks():
+    text = f"GET https://user:pass@host/x?token={TOKEN}\nfailed"
+    assert cli.redact(text, TOKEN) == "GET https://***@host/x?token=*** failed"
+
+
+def test_lineage_with_a_malformed_host_exits_1_without_a_traceback(capsys, connections):
+    connections["coalesce_default"].host = "https://app.coalescesoftware.io/\nx"
+    code = cli.main(["lineage", "--environment-id", "2", "--run-id", "7"])
+    captured = capsys.readouterr()
+    assert code == 1 and captured.out == ""
+    assert "Couldn't read Coalesce run 7 (InvalidURL:" in captured.err
+    assert (
+        "run: python -m airflow_provider_coalesce check --coalesce-conn-id coalesce_default" in captured.err
+    )
+    assert "Traceback" not in captured.err and TOKEN not in captured.err
