@@ -17,7 +17,7 @@ The tests need no Coalesce account: they run against a fake API that answers wit
 | Backend | Run it | What it needs |
 |---|---|---|
 | [Marquez](https://marquezproject.ai) 0.50.0 | `tests/lineage/marquez/run.sh` | Docker. Starts Marquez and Postgres with `tests/lineage/marquez/docker-compose.yml`. |
-| [DataHub](https://datahub.com) v1.9.1 | `tests/lineage/datahub/run.sh` | Docker with about 8 GB of memory. Starts GMS with MySQL, OpenSearch and Kafka from DataHub's quickstart compose file for that release, without auth or the frontend. |
+| [DataHub](https://datahub.com) v1.9.1 | `tests/lineage/datahub/run.sh` | Docker with about 4 GB of memory, and git. Starts what GMS needs from that release's `quickstart-postgres` profile: Postgres (which GMS also uses as its queue, instead of Kafka), OpenSearch and the system-update job, without auth, the frontend or the actions service. |
 | Datadog Data Jobs Monitoring | `tests/lineage/datadog/run.sh` | `DD_API_KEY`, `DD_APP_KEY` and `DD_SITE`. Sends the events with OpenLineage's `datadog` transport and reads the spans back with the Spans search API. Nothing runs locally. |
 
 Each script starts its backend, waits for it, runs `pytest -m lineage tests/lineage/<backend>` and stops it; `KEEP_MARQUEZ=1` and `KEEP_DATAHUB=1` leave the backend running. Extra arguments go to pytest.
