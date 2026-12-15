@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -30,8 +34,18 @@ def emitted(monkeypatch):
     monkeypatch.setattr(macros, "lineage_root_run_id", lambda ti: ROOT_RUN_ID, raising=False)
     monkeypatch.setattr(macros, "lineage_root_job_namespace", lambda ti: "airflow-prod", raising=False)
     events = []
-    monkeypatch.setattr(lineage, "_emit", events.append)
+    _send_with(monkeypatch, events.append)
     return events
+
+
+def _send_with(monkeypatch, emit):
+    """Make the child events go to ``emit`` instead of an OpenLineage transport."""
+
+    @contextmanager
+    def emitter():
+        yield emit
+
+    monkeypatch.setattr(lineage, "_emitter", emitter)
 
 
 def _json(event):
@@ -212,7 +226,7 @@ def test_an_emit_error_never_fails_the_lineage(hook, emitted, monkeypatch):
     def broken(event):
         raise RuntimeError("transport down")
 
-    monkeypatch.setattr(lineage, "_emit", broken)
+    _send_with(monkeypatch, broken)
     assert len(coalesce_lineage(hook, "2", 7, task_instance="ti").outputs) == 3
 
 
@@ -225,30 +239,114 @@ def test_event_times_come_from_coalesce_when_it_reports_them(make_hook, fake, em
     assert emitted[-1].eventTime.startswith("2025-12-01T10:01:05")
 
 
-def test_events_are_sent_through_the_providers_listener(monkeypatch):
+@pytest.fixture
+def openlineage_on(monkeypatch):
+    """OpenLineage enabled, with a listener whose shared adapter mustn't be used for the child events."""
+    from airflow.providers.openlineage import conf
     from airflow.providers.openlineage.plugins import listener as listener_module
 
-    sent = []
+    class SharedAdapter:
+        def emit(self, event):
+            raise AssertionError("child events went through the listener's shared client")
+
+    monkeypatch.setattr(conf, "is_disabled", lambda: False)
+    monkeypatch.setattr(
+        listener_module, "get_openlineage_listener", lambda: type("L", (), {"adapter": SharedAdapter()})()
+    )
+
+
+def test_child_events_go_through_an_adapter_of_their_own_which_is_closed(openlineage_on, monkeypatch):
+    from airflow.providers.openlineage.plugins import adapter as adapter_module
+
+    sent, closed = [], []
+
+    class Client:
+        def close(self, timeout=-1.0):
+            closed.append(timeout)
+            return True
 
     class Adapter:
         def emit(self, event):
             sent.append(event)
 
-    monkeypatch.setattr(
-        listener_module, "get_openlineage_listener", lambda: type("L", (), {"adapter": Adapter()})()
-    )
-    try:
-        from airflow.providers.openlineage.api import core
-    except ImportError:  # providers before the public api module
-        core = None
-    if core is not None:
-        monkeypatch.setattr(core, "get_openlineage_listener", listener_module.get_openlineage_listener)
-        monkeypatch.setattr(core.conf, "is_disabled", lambda: False)
+        def get_or_create_openlineage_client(self):
+            return Client()
+
+    monkeypatch.setattr(adapter_module, "OpenLineageAdapter", Adapter)
+    with lineage._emitter() as emit:
+        emit("start")
+        emit("complete")
+        assert closed == []
+    assert (sent, len(closed)) == (["start", "complete"], 1)
+
+
+def test_nothing_is_sent_when_openlineage_is_off(hook, monkeypatch):
     from airflow.providers.openlineage import conf
 
-    monkeypatch.setattr(conf, "is_disabled", lambda: False)
-    lineage._emit("event")
-    assert sent == ["event"]
+    monkeypatch.setattr(conf, "is_disabled", lambda: True)
+    with lineage._emitter() as emit:
+        assert emit is None
+    assert lineage.emit_node_lineage(read_run_graph(hook, "2", 7), NAMESPACE, "ti") == 0
+
+
+def test_no_connection_is_left_open_for_the_listeners_fork_to_inherit(openlineage_on, monkeypatch):
+    """The listener forks to send the task's COMPLETE; a pooled connection it inherited would be shared."""
+    from airflow.providers.openlineage.plugins import adapter as adapter_module
+    from openlineage.client import OpenLineageClient
+    from openlineage.client.event_v2 import Job, Run, RunEvent, RunState
+    from openlineage.client.transport.http import HttpConfig, HttpTransport
+
+    received, open_connections = [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"  # keep-alive, as a lineage backend's API would
+
+        def setup(self):
+            super().setup()
+            open_connections.append(self)
+
+        def finish(self):
+            open_connections.remove(self)
+            super().finish()
+
+        def do_POST(self):
+            received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    transport = HttpTransport(HttpConfig.from_dict({"url": f"http://127.0.0.1:{server.server_port}"}))
+    real_adapter = adapter_module.OpenLineageAdapter
+    monkeypatch.setattr(
+        adapter_module,
+        "OpenLineageAdapter",
+        lambda: real_adapter(client=OpenLineageClient(transport=transport)),
+    )
+    event = RunEvent(
+        eventType=RunState.START,
+        eventTime="2026-12-01T10:00:00.000Z",
+        run=Run(runId=PARENT_RUN_ID),
+        job=Job(namespace="airflow-prod", name="contoso_coalesce.run_coalesce_customer_orders.MART.X"),
+        producer=lineage.PRODUCER,
+    )
+    try:
+        with lineage._emitter() as emit:
+            emit(event)
+            emit(event)
+            # While the events are being sent, the connection is kept alive and reused.
+            assert len(open_connections) == 1
+        deadline = time.monotonic() + 5
+        while open_connections and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert open_connections == []
+        assert [e["eventType"] for e in received] == ["START", "START"]
+    finally:
+        server.shutdown()
 
 
 # --- When the operator reads its lineage ---------------------------------------------------------------
