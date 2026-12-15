@@ -266,7 +266,8 @@ Version 0.1, alpha.
 
 - **Checked against Coalesce's live API:** starting a job by ID with key-pair Snowflake credentials, polling its status, and reading its results, nodes and Snowflake account.
 - **Not yet run against it:** node selectors, run parameters and basic-auth Snowflake credentials. These follow Coalesce's API reference.
-- **Lineage:** the task's inputs and outputs and the child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4, deferred and not, with a file transport and in two lineage backends, one of them the open-source [Marquez](https://marquezproject.ai), where the child jobs nest under the task. CI checks it in Marquez on every pull request: a DAG with `CoalesceRunOperator` runs against a fake Coalesce API with an HTTP transport to Marquez, and the test reads back the task's input and output tables, a child job per node with its own tables, each child job's parent run and the rows inserted.
+- **Lineage:** the task's inputs and outputs and the child jobs have been checked end to end through the OpenLineage provider on Airflow 3.4, deferred and not, with a file transport, in the open-source [Marquez](https://marquezproject.ai) and [DataHub](https://datahub.com), and in a commercial backend. CI checks Marquez and DataHub on every pull request: a DAG with `CoalesceRunOperator` runs against a fake Coalesce API, and the tests read back the task's input and output tables and, in Marquez, a child job per node with its own tables, each child job's parent run and the rows inserted.
+- **DataHub and the child jobs:** DataHub 1.9's OpenLineage endpoint keeps the task's lineage but rejects the per-node child jobs, because it can't tell which orchestrator produced them, so DataHub shows the task with the run's tables but no job per node.
 
 ### A task that ends with its DAG run
 

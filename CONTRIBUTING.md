@@ -12,13 +12,25 @@ ruff check . && ruff format --check .
 
 The tests need no Coalesce account: they run against a fake API that answers with fixtures shaped like Coalesce's responses (`tests/fixtures/`). CI runs them on Airflow 2.11 and 3.0 through 3.4, each with the OpenLineage provider that release's constraints pin.
 
-`tests/marquez` checks the lineage end to end in [Marquez](https://marquezproject.ai), an open-source OpenLineage backend. It runs a DAG with `CoalesceRunOperator` against the fake API, served over HTTP, with an HTTP transport to Marquez, then reads the lineage back from Marquez's API. It needs Docker and Airflow 3 with the OpenLineage provider, so plain `pytest` leaves it out. To run it:
+`tests/lineage` checks the lineage end to end in three OpenLineage backends. Each test runs the same DAG, `tests/lineage/dags/coalesce_lineage.py` (a `CoalesceRunOperator` against the fake API served over HTTP, then a short task), with `airflow dags test` on Airflow 3 and that backend's transport, then reads the lineage back from the backend's API. They need Airflow 3 with the OpenLineage provider, and a running backend, so plain `pytest` leaves them out (they're marked `lineage`). `tests/lineage/harness.py` holds what they share. CI runs each in its own reusable workflow, `.github/workflows/lineage-<backend>.yml`, which `ci.yml` calls on every pull request and push to `main`, and which can also be run by hand.
 
-```bash
-tests/marquez/run.sh
-```
+| Backend | Run it | What it needs |
+|---|---|---|
+| [Marquez](https://marquezproject.ai) 0.50.0 | `tests/lineage/marquez/run.sh` | Docker. Starts Marquez and Postgres with `tests/lineage/marquez/docker-compose.yml`. |
+| [DataHub](https://datahub.com) v1.9.1 | `tests/lineage/datahub/run.sh` | Docker with about 8 GB of memory. Starts GMS with MySQL, OpenSearch and Kafka from DataHub's quickstart compose file for that release, without auth or the frontend. |
+| Datadog Data Jobs Monitoring | `tests/lineage/datadog/run.sh` | `DD_API_KEY`, `DD_APP_KEY` and `DD_SITE`. Sends the events with OpenLineage's `datadog` transport and reads the spans back with the Spans search API. Nothing runs locally. |
 
-The script starts Marquez 0.50.0 and its Postgres with `tests/marquez/docker-compose.yml`, waits for Marquez's healthcheck, runs `pytest -m marquez tests/marquez` and stops them. `KEEP_MARQUEZ=1` leaves Marquez running, with its API on http://localhost:5000. CI runs the same script on every pull request, on Airflow 3.4.0.
+Each script starts its backend, waits for it, runs `pytest -m lineage tests/lineage/<backend>` and stops it; `KEEP_MARQUEZ=1` and `KEEP_DATAHUB=1` leave the backend running. Extra arguments go to pytest.
+
+The DataHub test checks the task's DataJob and tables. DataHub 1.9 rejects the per-node child job events ("Unable to determine orchestrator"), so the test that would check them is a strict `xfail`: if DataHub starts accepting them, it fails until it's updated.
+
+The Datadog workflow needs three repository secrets, and skips with a notice when they're missing, as they are on pull requests from forks:
+
+- `DD_API_KEY`: an API key, to send the events.
+- `DD_APP_KEY`: an application key, to read the spans back. It only needs the `apm_read` scope.
+- `DD_SITE`: the Datadog site, for example `us3.datadoghq.com`.
+
+Each run sends to its own OpenLineage namespace, `ci-<run id>-<attempt>`, which Datadog uses as the spans' `env`.
 
 ## Releasing
 
