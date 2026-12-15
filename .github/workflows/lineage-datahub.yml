@@ -2,7 +2,8 @@ name: Lineage (DataHub)
 
 # The lineage end to end in DataHub, an open-source metadata platform: the same DAG as the Marquez test, with an
 # HTTP transport to the OpenLineage endpoint of DataHub's GMS, from the quickstart of a pinned release
-# (tests/lineage/datahub). DataHub's backend is heavy, so this frees disk space first. ci.yml calls this.
+# (tests/lineage/datahub). DataHub's backend is heavy (about 4 GB of memory and several GB of images), and
+# the runner has room for it. ci.yml calls this.
 on:
   workflow_call:
   workflow_dispatch:
@@ -18,11 +19,6 @@ jobs:
     env:
       CONSTRAINTS: https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt
     steps:
-      - name: Free disk space for DataHub's images
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
