@@ -21,6 +21,7 @@ OpenLineage backend: namespace ``snowflake://<orgname>-<accountname>`` in lowerc
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -28,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from airflow_provider_coalesce import __version__
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable, Iterator
 
     from airflow.providers.openlineage.extractors import OperatorLineage
     from openlineage.client.event_v2 import OutputDataset, RunEvent
@@ -253,15 +254,18 @@ def emit_node_lineage(graph: RunGraph, namespace: str, task_instance: TaskInstan
         log.warning("Couldn't build the OpenLineage parent facet; no child jobs", exc_info=True)
         return 0
     emitted = 0
-    for node in graph.nodes:
-        if not (node.completed or node.failed):
-            continue
-        try:
-            for event in node_events(node, namespace, parent):
-                _emit(event)
-            emitted += 1
-        except Exception:
-            log.warning("Couldn't emit OpenLineage for Coalesce node %s", node.table, exc_info=True)
+    with _emitter() as emit:
+        if emit is None:
+            return 0
+        for node in graph.nodes:
+            if not (node.completed or node.failed):
+                continue
+            try:
+                for event in node_events(node, namespace, parent):
+                    emit(event)
+                emitted += 1
+            except Exception:
+                log.warning("Couldn't emit OpenLineage for Coalesce node %s", node.table, exc_info=True)
     log.info("Emitted OpenLineage child jobs for %s Coalesce nodes of run %s", emitted, graph.run_id)
     return emitted
 
@@ -361,20 +365,39 @@ def _parent_facet(task_instance: TaskInstance) -> parent_run.ParentRunFacet:
     )
 
 
-def _emit(event: RunEvent) -> None:
-    """Send an event through the OpenLineage provider's own client and transport."""
-    try:
-        from airflow.providers.openlineage.api import emit
-    except ImportError:  # providers before the public api module
-        from airflow.providers.openlineage import conf
-        from airflow.providers.openlineage.plugins.listener import get_openlineage_listener
+@contextmanager
+def _emitter() -> Iterator[Callable[[RunEvent], None] | None]:
+    """Yield a function that sends events to the configured OpenLineage transport; None if OpenLineage is off.
 
-        listener = get_openlineage_listener()
-        if conf.is_disabled() or listener is None:
-            return
-        listener.adapter.emit(event)
-    else:
-        emit(event)
+    The events go through an OpenLineage adapter of their own, configured like the provider's listener (same
+    transport, redaction and metrics), whose client is closed afterwards. They don't go through the listener's
+    shared client: the listener sends the task's own COMPLETE from a process it forks after the task ends, which
+    would inherit that client's pooled keep-alive connection. Over HTTPS, the two processes then write to one
+    TLS connection, which corrupts it ("SSL record layer failure"), and the task's COMPLETE can be lost.
+    """
+    from airflow.providers.openlineage import conf
+    from airflow.providers.openlineage.plugins.adapter import OpenLineageAdapter
+    from airflow.providers.openlineage.plugins.listener import get_openlineage_listener
+
+    if conf.is_disabled() or get_openlineage_listener() is None:
+        yield None
+        return
+    adapter = OpenLineageAdapter()
+    used = False
+
+    def emit(event: RunEvent) -> None:
+        nonlocal used
+        used = True
+        adapter.emit(event)
+
+    try:
+        yield emit
+    finally:
+        if used:
+            try:
+                adapter.get_or_create_openlineage_client().close()
+            except Exception:
+                log.warning("Couldn't close the OpenLineage client for the child jobs", exc_info=True)
 
 
 def _new_run_id() -> str:
