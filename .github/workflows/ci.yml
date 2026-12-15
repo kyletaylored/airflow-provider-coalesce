@@ -1,9 +1,17 @@
 name: CI
 
+# Pull requests run this directly. Pushes to main run it through release.yml, which calls it before releasing,
+# so each commit on main is checked once and nothing is released from a commit that failed it.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
+    secrets:
+      DD_API_KEY:
+        required: false
+      DD_APP_KEY:
+        required: false
+      DD_SITE:
+        required: false
 
 permissions:
   contents: read
