@@ -5,7 +5,6 @@
 
 ### Added
 
-* install the provider with a coding agent ([9ab2539](https://github.com/kyletaylored/airflow-provider-coalesce/commit/9ab253901664a77b0dc6eb96cfedaf4a4a34a269))
 * install the provider with a coding agent ([3f79b5d](https://github.com/kyletaylored/airflow-provider-coalesce/commit/3f79b5d6e762f97cd2d44b539ca40adc432186fd))
 
 ## [0.1.1](https://github.com/kyletaylored/airflow-provider-coalesce/compare/v0.1.0...v0.1.1) (2026-12-06)
