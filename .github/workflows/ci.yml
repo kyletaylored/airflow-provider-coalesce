@@ -52,24 +52,21 @@ jobs:
       - run: pip list | grep -iE "^(apache-airflow|openlineage|httpx)"
       - run: python -m pytest
 
-  marquez:
-    # The lineage end to end in Marquez, an open-source OpenLineage backend: a DAG with CoalesceRunOperator
-    # against the tests' fake Coalesce API, with an HTTP transport to Marquez (tests/marquez).
-    name: Marquez end to end
-    runs-on: ubuntu-latest
-    env:
-      CONSTRAINTS: https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Install Airflow 3.4.0 and the provider
-        run: |
-          uv pip install --system -c "$CONSTRAINTS" \
-            "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest
-      - run: tests/marquez/run.sh -v
+  lineage-marquez:
+    name: Lineage
+    uses: ./.github/workflows/lineage-marquez.yml
+
+  lineage-datahub:
+    name: Lineage
+    uses: ./.github/workflows/lineage-datahub.yml
+
+  lineage-datadog:
+    name: Lineage
+    uses: ./.github/workflows/lineage-datadog.yml
+    secrets:
+      DD_API_KEY: ${{ secrets.DD_API_KEY }}
+      DD_APP_KEY: ${{ secrets.DD_APP_KEY }}
+      DD_SITE: ${{ secrets.DD_SITE }}
 
   build:
     name: Build

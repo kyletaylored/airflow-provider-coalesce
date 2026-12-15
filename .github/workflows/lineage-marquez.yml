@@ -1,0 +1,31 @@
+name: Lineage (Marquez)
+
+# The lineage end to end in Marquez, an open-source OpenLineage backend: a DAG with CoalesceRunOperator against
+# the tests' fake Coalesce API, with an HTTP transport to Marquez (tests/lineage/marquez). ci.yml calls this.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  marquez:
+    name: Marquez
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CONSTRAINTS: https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install Airflow 3.4.0 and the provider
+        run: |
+          uv pip install --system -c "$CONSTRAINTS" \
+            "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest
+      - run: tests/lineage/marquez/run.sh -v

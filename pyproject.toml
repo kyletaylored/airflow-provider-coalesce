@@ -83,6 +83,6 @@ known-first-party = ["airflow_provider_coalesce"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The Marquez end-to-end test needs Docker; run it with `pytest -m marquez tests/marquez`.
-addopts = "-ra -m 'not marquez'"
-markers = ["marquez: end to end through a running Marquez (see tests/marquez)"]
+# The lineage backend tests need a running backend; each has a run.sh in tests/lineage/<backend>.
+addopts = "-ra -m 'not lineage'"
+markers = ["lineage: end to end through a running lineage backend (see tests/lineage)"]

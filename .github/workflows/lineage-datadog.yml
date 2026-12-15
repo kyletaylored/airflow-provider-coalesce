@@ -1,0 +1,57 @@
+name: Lineage (Datadog)
+
+# The lineage end to end in Datadog Data Jobs Monitoring: the same DAG as the Marquez test, with OpenLineage's
+# datadog transport, read back through the Spans search API (tests/lineage/datadog). It needs the DD_API_KEY,
+# DD_APP_KEY and DD_SITE repository secrets, and skips with a notice without them (for example on pull
+# requests from forks, which get no secrets). ci.yml calls this.
+on:
+  workflow_call:
+    secrets:
+      DD_API_KEY:
+        required: false
+      DD_APP_KEY:
+        required: false
+      DD_SITE:
+        required: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  datadog:
+    name: Datadog
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CONSTRAINTS: https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt
+      DD_API_KEY: ${{ secrets.DD_API_KEY }}
+      DD_APP_KEY: ${{ secrets.DD_APP_KEY }}
+      DD_SITE: ${{ secrets.DD_SITE }}
+    steps:
+      - name: Check for the Datadog secrets
+        id: secrets
+        run: |
+          if [ -n "$DD_API_KEY" ] && [ -n "$DD_APP_KEY" ] && [ -n "$DD_SITE" ]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Datadog lineage test skipped::The DD_API_KEY, DD_APP_KEY and DD_SITE secrets aren't available to this run."
+            echo "present=false" >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.secrets.outputs.present == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: steps.secrets.outputs.present == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - if: steps.secrets.outputs.present == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install Airflow 3.4.0 and the provider
+        if: steps.secrets.outputs.present == 'true'
+        run: |
+          uv pip install --system -c "$CONSTRAINTS" \
+            "apache-airflow==3.4.0" apache-airflow-providers-openlineage -e . pytest
+      - if: steps.secrets.outputs.present == 'true'
+        run: tests/lineage/datadog/run.sh -v
